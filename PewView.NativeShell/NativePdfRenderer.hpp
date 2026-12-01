@@ -117,8 +117,12 @@ inline HBITMAP RenderPdfThumbnailNative(HMODULE selfModule, const std::wstring& 
 
     int size = (std::max)(32, (std::min)(requestedSize, 1024));
 
-    int pageW = 0;
-    int pageH = 0;
+    int outW = 0;
+    int outH = 0;
+    float headerH = 0.0f;
+    float borderW = (std::max)(1.2f, size * 0.012f);
+    int ssW = 0;
+    int ssH = 0;
     std::vector<uint8_t> pagePixels;
 
     EnterCriticalSection(&api.lock);
@@ -131,34 +135,46 @@ inline HBITMAP RenderPdfThumbnailNative(HMODULE selfModule, const std::wstring& 
             if (pw <= 0.0) pw = 595.0;
             if (ph <= 0.0) ph = 842.0;
 
-            float margin = (std::max)(2.0f, size * 0.04f);
-            float maxCardW = size - margin * 2.0f;
-            float maxCardH = size - margin * 2.0f;
-            float headerH = (std::max)(7.0f, maxCardH * 0.16f);
             float aspect = static_cast<float>(pw / ph);
+            float headerRatio = 0.115f;
+            float cardW = static_cast<float>(size);
+            float cardH = static_cast<float>(size);
+            headerH = (std::max)(6.0f, static_cast<float>(size) * headerRatio);
 
-            float cardW = maxCardW;
-            float bodyH = cardW / aspect;
-            if (headerH + bodyH > maxCardH) {
-                bodyH = maxCardH - headerH;
+            if (aspect <= 1.0f) {
+                float bodyH = cardH - headerH;
                 cardW = (std::max)(size * 0.42f, bodyH * aspect);
-                if (cardW > maxCardW) cardW = maxCardW;
+                if (cardW > static_cast<float>(size)) cardW = static_cast<float>(size);
+            } else {
+                float bodyH = cardW / aspect;
+                if (headerH + bodyH > static_cast<float>(size)) {
+                    bodyH = static_cast<float>(size) - headerH;
+                    cardW = (std::max)(size * 0.42f, bodyH * aspect);
+                    if (cardW > static_cast<float>(size)) cardW = static_cast<float>(size);
+                }
+                cardH = headerH + bodyH;
             }
 
-            pageW = (std::max)(1, static_cast<int>(std::round(cardW - 2.0f)));
-            pageH = (std::max)(1, static_cast<int>(std::round(bodyH - 1.0f)));
-            pagePixels.resize(static_cast<size_t>(pageW) * pageH * 4, 0xFF);
+            outW = (std::max)(1, static_cast<int>(std::round(cardW)));
+            outH = (std::max)(1, static_cast<int>(std::round(cardH)));
+
+            float innerW = (std::max)(1.0f, static_cast<float>(outW) - borderW * 2.0f);
+            float innerH = (std::max)(1.0f, static_cast<float>(outH) - headerH - borderW);
+            int ss = (size <= 128) ? 3 : ((size <= 512) ? 2 : 1);
+            ssW = (std::max)(1, static_cast<int>(std::round(innerW * ss)));
+            ssH = (std::max)(1, static_cast<int>(std::round(innerH * ss)));
+            pagePixels.resize(static_cast<size_t>(ssW) * ssH * 4, 0xFF);
 
             constexpr int FPDFBitmap_BGRA = 4;
             constexpr int FPDF_ANNOT = 0x01;
-            detail::FPDF_BITMAP fbmp = api.BitmapCreateEx(pageW, pageH, FPDFBitmap_BGRA, pagePixels.data(), pageW * 4);
+            detail::FPDF_BITMAP fbmp = api.BitmapCreateEx(ssW, ssH, FPDFBitmap_BGRA, pagePixels.data(), ssW * 4);
             if (fbmp) {
-                api.BitmapFillRect(fbmp, 0, 0, pageW, pageH, 0xFFFFFFFFUL);
-                api.RenderPageBitmap(fbmp, page, 0, 0, pageW, pageH, 0, FPDF_ANNOT);
+                api.BitmapFillRect(fbmp, 0, 0, ssW, ssH, 0xFFFFFFFFUL);
+                api.RenderPageBitmap(fbmp, page, 0, 0, ssW, ssH, 0, FPDF_ANNOT);
                 api.BitmapDestroy(fbmp);
             } else {
-                pageW = 0;
-                pageH = 0;
+                ssW = 0;
+                ssH = 0;
             }
             api.ClosePage(page);
         }
@@ -166,46 +182,30 @@ inline HBITMAP RenderPdfThumbnailNative(HMODULE selfModule, const std::wstring& 
     }
     LeaveCriticalSection(&api.lock);
 
-    if (pageW <= 0 || pageH <= 0 || pagePixels.empty()) return nullptr;
+    if (outW <= 0 || outH <= 0 || ssW <= 0 || ssH <= 0 || pagePixels.empty()) return nullptr;
 
     void* bits = nullptr;
-    HBITMAP dib = CreateTopDownDib(size, size, &bits);
+    HBITMAP dib = CreateTopDownDib(outW, outH, &bits);
     if (!dib || !bits) {
         if (dib) DeleteObject(dib);
         return nullptr;
     }
-    std::memset(bits, 0, static_cast<size_t>(size) * size * 4);
+    std::memset(bits, 0, static_cast<size_t>(outW) * outH * 4);
 
     {
-        Gdiplus::Bitmap canvas(size, size, size * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(bits));
+        Gdiplus::Bitmap canvas(outW, outH, outW * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(bits));
         Gdiplus::Graphics g(&canvas);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
         g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
         g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
 
-        float headerRatio = 0.16f;
-        float margin = (std::max)(2.0f, size * 0.04f);
-        float maxCardW = size - margin * 2.0f;
-        float maxCardH = size - margin * 2.0f;
-        float pageAspect = static_cast<float>(pageW) / static_cast<float>((std::max)(1, pageH));
-
-        float cardW = maxCardW;
-        float headerH = (std::max)(7.0f, maxCardH * headerRatio);
-        float bodyH = cardW / pageAspect;
-        if (headerH + bodyH > maxCardH) {
-            bodyH = maxCardH - headerH;
-            cardW = (std::max)(size * 0.42f, bodyH * pageAspect);
-            if (cardW > maxCardW) cardW = maxCardW;
-        }
-
-        float cardH = headerH + bodyH;
-        float cardX = (size - cardW) * 0.5f;
-        float cardY = (size - cardH) * 0.5f;
-        float radius = (std::max)(3.0f, size * 0.055f);
+        float cardW = static_cast<float>(outW);
+        float cardH = static_cast<float>(outH);
+        float radius = (std::max)(3.0f, size * 0.045f);
 
         Gdiplus::GraphicsPath cardPath;
-        AddRoundedRectPath(cardPath, cardX, cardY, cardW, cardH, radius);
+        AddRoundedRectPath(cardPath, 0.0f, 0.0f, cardW, cardH, radius);
         {
             Gdiplus::SolidBrush paperBrush(Gdiplus::Color(255, 255, 255, 255));
             g.FillPath(&paperBrush, &cardPath);
@@ -216,26 +216,26 @@ inline HBITMAP RenderPdfThumbnailNative(HMODULE selfModule, const std::wstring& 
 
         {
             Gdiplus::SolidBrush headerBrush(Gdiplus::Color(255, 254, 242, 242));
-            g.FillRectangle(&headerBrush, cardX, cardY, cardW, headerH);
+            g.FillRectangle(&headerBrush, 0.0f, 0.0f, cardW, headerH);
         }
 
         {
-            Gdiplus::Bitmap pageBmp(pageW, pageH, pageW * 4, PixelFormat32bppPARGB, pagePixels.data());
-            g.DrawImage(&pageBmp, Gdiplus::RectF(cardX + 1.0f, cardY + headerH, cardW - 2.0f, bodyH - 1.0f));
+            Gdiplus::Bitmap pageBmp(ssW, ssH, ssW * 4, PixelFormat32bppPARGB, pagePixels.data());
+            g.DrawImage(&pageBmp, Gdiplus::RectF(borderW, headerH, cardW - borderW * 2.0f, cardH - headerH - borderW));
         }
 
         {
-            Gdiplus::Pen dividerPen(Gdiplus::Color(255, 254, 202, 202), (std::max)(1.0f, size * 0.008f));
-            g.DrawLine(&dividerPen, cardX, cardY + headerH, cardX + cardW, cardY + headerH);
+            Gdiplus::Pen dividerPen(Gdiplus::Color(255, 254, 202, 202), (std::max)(1.0f, size * 0.007f));
+            g.DrawLine(&dividerPen, 0.0f, headerH, cardW, headerH);
         }
 
         g.Restore(state);
 
         // Crimson PDF badge pill inside header
-        float pillH = headerH * 0.68f;
-        float pillW = (std::max)(pillH * 2.1f, cardW * 0.28f);
-        float pillX = cardX + (std::max)(3.0f, cardW * 0.06f);
-        float pillY = cardY + (headerH - pillH) * 0.5f;
+        float pillH = headerH * 0.70f;
+        float pillW = (std::max)(pillH * 2.45f, cardW * 0.32f);
+        float pillX = (std::max)(3.0f, cardW * 0.05f);
+        float pillY = (headerH - pillH) * 0.5f;
         {
             Gdiplus::SolidBrush pillBrush(Gdiplus::Color(255, 220, 38, 38));
             FillRoundedRect(g, pillBrush, pillX, pillY, pillW, pillH, pillH * 0.34f);
@@ -243,32 +243,31 @@ inline HBITMAP RenderPdfThumbnailNative(HMODULE selfModule, const std::wstring& 
 
         if (size >= 48) {
             Gdiplus::FontFamily fontFamily(L"Segoe UI");
-            float badgeSize = (std::max)(5.5f, pillH * 0.58f);
+            float badgeSize = (std::max)(5.0f, pillH * 0.56f);
             Gdiplus::Font badgeFont(&fontFamily, badgeSize, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
             Gdiplus::SolidBrush whiteBrush(Gdiplus::Color(255, 255, 255, 255));
-            Gdiplus::StringFormat centerFmt;
+            Gdiplus::StringFormat centerFmt(Gdiplus::StringFormat::GenericTypographic());
             centerFmt.SetAlignment(Gdiplus::StringAlignmentCenter);
             centerFmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
             centerFmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
             g.DrawString(L"PDF", 3, &badgeFont, Gdiplus::RectF(pillX, pillY + 0.5f, pillW, pillH), &centerFmt, &whiteBrush);
 
             if (size >= 84) {
-                float pgSize = (std::max)(5.5f, headerH * 0.42f);
+                float pgSize = (std::max)(5.5f, headerH * 0.45f);
                 Gdiplus::Font pgFont(&fontFamily, pgSize, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
                 Gdiplus::SolidBrush mutedBrush(Gdiplus::Color(255, 153, 27, 27));
                 Gdiplus::StringFormat rightFmt;
                 rightFmt.SetAlignment(Gdiplus::StringAlignmentFar);
                 rightFmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
                 rightFmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
-                float rightPad = (std::max)(4.0f, cardW * 0.06f);
+                float rightPad = (std::max)(4.0f, cardW * 0.05f);
                 g.DrawString(L"p.1", 3, &pgFont,
-                             Gdiplus::RectF(pillX + pillW + 2.0f, cardY, (cardX + cardW - rightPad) - (pillX + pillW + 2.0f), headerH),
+                             Gdiplus::RectF(pillX + pillW + 2.0f, 0.0f, (cardW - rightPad) - (pillX + pillW + 2.0f), headerH),
                              &rightFmt, &mutedBrush);
             }
         }
 
         // Distinct crimson border around the PDF card
-        float borderW = (std::max)(1.5f, size * 0.016f);
         Gdiplus::Pen borderPen(Gdiplus::Color(255, 185, 28, 28), borderW);
         borderPen.SetAlignment(Gdiplus::PenAlignmentInset);
         g.DrawPath(&borderPen, &cardPath);
