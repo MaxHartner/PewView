@@ -7,6 +7,7 @@ public interface IViewerDiscovery
     IReadOnlyList<ViewerCandidate> FindInstalledViewers();
     IReadOnlyList<ViewerCandidate> FindInstalledXmlViewers();
     IReadOnlyList<ViewerCandidate> FindInstalledHtmlViewers();
+    IReadOnlyList<ViewerCandidate> FindInstalledImageViewers();
 }
 
 public sealed class WindowsViewerDiscovery : IViewerDiscovery
@@ -26,26 +27,42 @@ public sealed class WindowsViewerDiscovery : IViewerDiscovery
         ("Notepad++", @"Notepad++\notepad++.exe")
     ];
 
+    private static readonly (string Name, string RelativePath)[] KnownImageViewers =
+    [
+        ("IrfanView", @"IrfanView\i_view64.exe"),
+        ("IrfanView", @"IrfanView\i_view32.exe"),
+        ("XnViewMP", @"XnViewMP\xnviewmp.exe"),
+        ("Honeyview", @"Honeyview\Honeyview.exe"),
+        ("ImageGlass", @"ImageGlass\ImageGlass.exe"),
+        ("GIMP", @"GIMP 2\bin\gimp-2.10.exe")
+    ];
+
     public IReadOnlyList<ViewerCandidate> FindInstalledViewers() =>
         ProbeKnownPaths(KnownBrowsers, GetStandardApplicationRoots());
 
     public IReadOnlyList<ViewerCandidate> FindInstalledXmlViewers() =>
         CombineUnique(
             ProbeKnownPaths(KnownCodeEditors, GetStandardApplicationRoots()),
-            GetNotepadCandidate(),
+            GetSystemCandidate("Notepad", "notepad.exe"),
             FindInstalledViewers());
 
     public IReadOnlyList<ViewerCandidate> FindInstalledHtmlViewers() =>
         CombineUnique(
             FindInstalledViewers(),
             ProbeKnownPaths(KnownCodeEditors, GetStandardApplicationRoots()),
-            GetNotepadCandidate());
+            GetSystemCandidate("Notepad", "notepad.exe"));
 
-    private static IEnumerable<ViewerCandidate> GetNotepadCandidate()
+    public IReadOnlyList<ViewerCandidate> FindInstalledImageViewers() =>
+        CombineUnique(
+            ProbeKnownPaths(KnownImageViewers, GetStandardApplicationRoots()),
+            GetSystemCandidate("Paint", "mspaint.exe"),
+            FindInstalledViewers());
+
+    private static IEnumerable<ViewerCandidate> GetSystemCandidate(string name, string exeName)
     {
-        var notepadPath = Path.Combine(Environment.SystemDirectory, "notepad.exe");
-        return File.Exists(notepadPath)
-            ? [new ViewerCandidate("Notepad", notepadPath)]
+        var path = Path.Combine(Environment.SystemDirectory, exeName);
+        return File.Exists(path)
+            ? [new ViewerCandidate(name, path)]
             : [];
     }
 

@@ -19,13 +19,47 @@ struct SupportedFileType {
     const wchar_t* progId;
     const wchar_t* friendlyName;
     const wchar_t* iconFileName;
+    bool registerProgIdAndIcon;
 };
 
 static const SupportedFileType kSupportedTypes[] = {
-    { L".pdf",  L"PewView.Pdf",  L"PewView PDF",  L"pewview-pdf.ico" },
-    { L".xml",  L"PewView.Xml",  L"PewView XML",  L"pewview-xml.ico" },
-    { L".html", L"PewView.Html", L"PewView HTML", L"pewview-html.ico" },
-    { L".htm",  L"PewView.Html", L"PewView HTML", L"pewview-html.ico" }
+    { L".pdf",  L"PewView.Pdf",   L"PewView PDF",   L"pewview-pdf.ico",   true },
+    { L".xml",  L"PewView.Xml",   L"PewView XML",   L"pewview-xml.ico",   true },
+    { L".html", L"PewView.Html",  L"PewView HTML",  L"pewview-html.ico",  true },
+    { L".htm",  L"PewView.Html",  L"PewView HTML",  L"pewview-html.ico",  true },
+    { L".png",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".jpg",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".jpeg", L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".jpe",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".jfif", L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".webp", L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".jxl",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".avif", L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".heic", L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".heif", L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".svg",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".svgz", L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".gif",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".bmp",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".dib",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".tif",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".tiff", L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".tga",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".psd",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".dds",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".exr",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".hdr",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".qoi",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".ppm",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".pgm",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".pbm",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".pnm",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".pcx",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".xbm",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".xpm",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".wbmp", L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
+    { L".ico",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", false },
+    { L".cur",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", false }
 };
 
 static std::wstring Directory() {
@@ -45,6 +79,21 @@ static bool SetValue(HKEY root, const std::wstring& keyPath, const wchar_t* name
         static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
     RegCloseKey(key);
     return result == ERROR_SUCCESS;
+}
+
+static void DeleteDefaultIfMatches(HKEY root, const std::wstring& keyPath, const wchar_t* expected) {
+    HKEY key{};
+    if (RegOpenKeyExW(root, keyPath.c_str(), 0, KEY_READ | KEY_SET_VALUE, &key) != ERROR_SUCCESS) {
+        return;
+    }
+    wchar_t current[256]{};
+    DWORD size = sizeof(current);
+    DWORD type = 0;
+    if (RegQueryValueExW(key, nullptr, nullptr, &type, reinterpret_cast<BYTE*>(current), &size) == ERROR_SUCCESS
+        && type == REG_SZ && _wcsicmp(current, expected) == 0) {
+        RegDeleteValueW(key, nullptr);
+    }
+    RegCloseKey(key);
 }
 
 static bool RegisterFileType(
@@ -68,11 +117,15 @@ static bool RegisterFileType(
     RegDeleteTreeW(HKEY_CURRENT_USER, userExtensionShellEx.c_str());
     RegDeleteTreeW(HKEY_CURRENT_USER, userAssocShellEx.c_str());
 
-    return SetValue(HKEY_LOCAL_MACHINE, machineExtensionShellEx, nullptr, clsid)
+    bool ok = SetValue(HKEY_LOCAL_MACHINE, machineExtensionShellEx, nullptr, clsid)
         && SetValue(HKEY_LOCAL_MACHINE, machineAssocShellEx, nullptr, clsid)
         && SetValue(HKEY_CURRENT_USER, userExtensionShellEx, nullptr, clsid)
-        && SetValue(HKEY_CURRENT_USER, userAssocShellEx, nullptr, clsid)
-        && SetValue(HKEY_CURRENT_USER, userAssocDefaultIcon, nullptr, iconPath)
+        && SetValue(HKEY_CURRENT_USER, userAssocShellEx, nullptr, clsid);
+
+    if (!ok) return false;
+    if (!type.registerProgIdAndIcon) return true;
+
+    return SetValue(HKEY_CURRENT_USER, userAssocDefaultIcon, nullptr, iconPath)
         && SetValue(HKEY_CURRENT_USER, progIdKey, nullptr, type.friendlyName)
         && SetValue(HKEY_CURRENT_USER, progIdKey + L"\\DefaultIcon", nullptr, iconPath)
         && SetValue(HKEY_CURRENT_USER, progIdKey + L"\\shell\\open\\command", nullptr, L"\"" + launcher + L"\" \"%1\"")
@@ -92,6 +145,7 @@ static void UnregisterFileType(const SupportedFileType& type) {
     RegDeleteTreeW(HKEY_CURRENT_USER, (std::wstring(L"Software\\Classes\\") + extension + L"\\ShellEx\\" + thumbnailId).c_str());
     RegDeleteTreeW(HKEY_CURRENT_USER, (std::wstring(L"Software\\Classes\\SystemFileAssociations\\") + extension + L"\\ShellEx\\" + thumbnailId).c_str());
     RegDeleteTreeW(HKEY_CURRENT_USER, (std::wstring(L"Software\\Classes\\SystemFileAssociations\\") + extension + L"\\DefaultIcon").c_str());
+    DeleteDefaultIfMatches(HKEY_CURRENT_USER, std::wstring(L"Software\\Classes\\") + extension, type.progId);
 
     HKEY openWithKey{};
     if (RegOpenKeyExW(HKEY_CURRENT_USER, (std::wstring(L"Software\\Classes\\") + extension + L"\\OpenWithProgids").c_str(),
@@ -122,7 +176,7 @@ static bool RegisterProvider() {
             dir + L"\\icons\\pewview-pdf.ico,0")
         && SetValue(HKEY_CURRENT_USER, capabilitiesKey, L"ApplicationName", L"PewView")
         && SetValue(HKEY_CURRENT_USER, capabilitiesKey, L"ApplicationDescription",
-            L"PDF, XML, and HTML thumbnails with custom file icons and viewer forwarding")
+            L"PDF, XML, HTML, and image thumbnails with custom file icons and viewer forwarding")
         && SetValue(HKEY_CURRENT_USER, L"Software\\RegisteredApplications", L"PewView", capabilitiesKey);
 
     if (!ok) return false;
@@ -156,8 +210,6 @@ static void UnregisterProvider() {
 }
 
 static void RefreshThumbnails() {
-    // Explorer keeps the thumbnail databases open, so stop only the user's
-    // Explorer processes before removing the cache files.
     DWORD currentSession = 0;
     ProcessIdToSessionId(GetCurrentProcessId(), &currentSession);
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);

@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace PewView.Core;
 
 public enum SupportedThumbnailKind
@@ -5,11 +7,23 @@ public enum SupportedThumbnailKind
     Unknown = 0,
     Pdf = 1,
     Xml = 2,
-    Html = 3
+    Html = 3,
+    Image = 4
 }
 
 public static class ThumbnailKindDetector
 {
+    public static readonly IReadOnlySet<string> SupportedImageExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".jpe", ".jfif",
+        ".webp", ".jxl", ".avif", ".heic", ".heif",
+        ".svg", ".svgz", ".gif", ".bmp", ".dib",
+        ".tif", ".tiff", ".ico", ".cur", ".tga",
+        ".psd", ".dds", ".exr", ".hdr", ".qoi",
+        ".ppm", ".pgm", ".pbm", ".pnm", ".pcx",
+        ".xbm", ".xpm", ".wbmp"
+    };
+
     public static SupportedThumbnailKind Detect(string filePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
@@ -29,6 +43,11 @@ public static class ThumbnailKindDetector
             || string.Equals(extension, ".htm", StringComparison.OrdinalIgnoreCase))
         {
             return SupportedThumbnailKind.Html;
+        }
+
+        if (!string.IsNullOrEmpty(extension) && SupportedImageExtensions.Contains(extension))
+        {
+            return SupportedThumbnailKind.Image;
         }
 
         return DetectFromFileContent(filePath);
@@ -53,30 +72,41 @@ public static class ThumbnailKindDetector
             return SupportedThumbnailKind.Unknown;
         }
 
-        // Check for "%PDF-" within the first few bytes
-        var asciiPrefix = System.Text.Encoding.ASCII.GetString(buffer, 0, bytesRead);
+        var span = buffer.AsSpan(0, bytesRead);
+        if (LooksLikeBinaryImage(span))
+        {
+            return SupportedThumbnailKind.Image;
+        }
+
+        var asciiPrefix = Encoding.ASCII.GetString(buffer, 0, bytesRead);
         if (asciiPrefix.TrimStart().StartsWith("%PDF-", StringComparison.Ordinal))
         {
             return SupportedThumbnailKind.Pdf;
         }
 
-        // Check for HTML or XML opening '<' after optional BOM/whitespace (UTF-8 or UTF-16)
         string textPrefix;
         if (bytesRead >= 2 && buffer[0] == 0xFF && buffer[1] == 0xFE)
         {
-            textPrefix = System.Text.Encoding.Unicode.GetString(buffer, 2, bytesRead - 2);
+            textPrefix = Encoding.Unicode.GetString(buffer, 2, bytesRead - 2);
         }
         else if (bytesRead >= 2 && buffer[0] == 0xFE && buffer[1] == 0xFF)
         {
-            textPrefix = System.Text.Encoding.BigEndianUnicode.GetString(buffer, 2, bytesRead - 2);
+            textPrefix = Encoding.BigEndianUnicode.GetString(buffer, 2, bytesRead - 2);
         }
         else
         {
             var start = (bytesRead >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF) ? 3 : 0;
-            textPrefix = System.Text.Encoding.UTF8.GetString(buffer, start, bytesRead - start);
+            textPrefix = Encoding.UTF8.GetString(buffer, start, bytesRead - start);
         }
 
         var trimmed = textPrefix.TrimStart();
+        if (trimmed.StartsWith("<svg", StringComparison.OrdinalIgnoreCase)
+            || (trimmed.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase)
+                && trimmed.Contains("<svg", StringComparison.OrdinalIgnoreCase)))
+        {
+            return SupportedThumbnailKind.Image;
+        }
+
         if (trimmed.StartsWith("<!doctype html", StringComparison.OrdinalIgnoreCase)
             || trimmed.StartsWith("<html", StringComparison.OrdinalIgnoreCase))
         {
@@ -90,5 +120,32 @@ public static class ThumbnailKindDetector
         }
 
         return SupportedThumbnailKind.Unknown;
+    }
+
+    private static bool LooksLikeBinaryImage(ReadOnlySpan<byte> b)
+    {
+        if (b.Length >= 8 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47) return true; // PNG
+        if (b.Length >= 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) return true; // JPEG
+        if (b.Length >= 4 && b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x38) return true; // GIF
+        if (b.Length >= 2 && b[0] == 0x42 && b[1] == 0x4D) return true; // BMP
+        if (b.Length >= 12 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F'
+            && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') return true; // WEBP
+        if (b.Length >= 2 && b[0] == 0xFF && b[1] == 0x0A) return true; // JXL codestream
+        if (b.Length >= 12 && b[0] == 0x00 && b[1] == 0x00 && b[2] == 0x00 && b[3] == 0x0C
+            && b[4] == 'J' && b[5] == 'X' && b[6] == 'L' && b[7] == ' ') return true; // JXL container
+        if (b.Length >= 12 && b[4] == 'f' && b[5] == 't' && b[6] == 'y' && b[7] == 'p')
+        {
+            var brand = Encoding.ASCII.GetString(b.Slice(8, 4));
+            if (brand is "avif" or "avis" or "heic" or "heix" or "hevc" or "hevx" or "mif1" or "msf1")
+                return true;
+        }
+        if (b.Length >= 4 && ((b[0] == 'I' && b[1] == 'I' && b[2] == 42 && b[3] == 0)
+            || (b[0] == 'M' && b[1] == 'M' && b[2] == 0 && b[3] == 42))) return true; // TIFF
+        if (b.Length >= 4 && b[0] == 'q' && b[1] == 'o' && b[2] == 'i' && b[3] == 'f') return true; // QOI
+        if (b.Length >= 4 && b[0] == '8' && b[1] == 'B' && b[2] == 'P' && b[3] == 'S') return true; // PSD
+        if (b.Length >= 4 && b[0] == 'D' && b[1] == 'D' && b[2] == 'S' && b[3] == ' ') return true; // DDS
+        if (b.Length >= 4 && b[0] == 0x76 && b[1] == 0x2F && b[2] == 0x31 && b[3] == 0x01) return true; // EXR
+        if (b.Length >= 4 && b[0] == 0x00 && b[1] == 0x00 && (b[2] == 0x01 || b[2] == 0x02) && b[3] == 0x00) return true; // ICO/CUR
+        return false;
     }
 }

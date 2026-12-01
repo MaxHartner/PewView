@@ -43,7 +43,21 @@ try
     var inputPath = args[0];
     var htmlMode = htmlModeOverride ?? new JsonConfigurationStore().Load().HtmlPreviewMode;
     using var htmlPageRenderer = new HtmlPageThumbnailRenderer();
-    using var image = RenderThumbnail(inputPath, size, htmlMode, htmlPageRenderer, new PdfThumbnailRenderer(), new XmlThumbnailRenderer(), new HtmlCodeThumbnailRenderer(), new object());
+    var pdfRenderer = new Lazy<PdfThumbnailRenderer>(() => new PdfThumbnailRenderer());
+    var xmlRenderer = new Lazy<XmlThumbnailRenderer>(() => new XmlThumbnailRenderer());
+    var htmlCodeRenderer = new Lazy<HtmlCodeThumbnailRenderer>(() => new HtmlCodeThumbnailRenderer());
+    var imageRenderer = new Lazy<ImageThumbnailRenderer>(() => new ImageThumbnailRenderer());
+
+    using var image = RenderThumbnail(
+        inputPath,
+        size,
+        htmlMode,
+        htmlPageRenderer,
+        pdfRenderer,
+        xmlRenderer,
+        htmlCodeRenderer,
+        imageRenderer,
+        new object());
 
     if (rawMode)
     {
@@ -70,9 +84,10 @@ static Bitmap RenderThumbnail(
     int size,
     HtmlPreviewMode htmlMode,
     HtmlPageThumbnailRenderer htmlPageRenderer,
-    PdfThumbnailRenderer pdfRenderer,
-    XmlThumbnailRenderer xmlRenderer,
-    HtmlCodeThumbnailRenderer htmlCodeRenderer,
+    Lazy<PdfThumbnailRenderer> pdfRenderer,
+    Lazy<XmlThumbnailRenderer> xmlRenderer,
+    Lazy<HtmlCodeThumbnailRenderer> htmlCodeRenderer,
+    Lazy<ImageThumbnailRenderer> imageRenderer,
     object pdfLock)
 {
     var kind = ThumbnailKindDetector.Detect(inputPath);
@@ -81,14 +96,16 @@ static Bitmap RenderThumbnail(
         case SupportedThumbnailKind.Pdf:
             lock (pdfLock)
             {
-                return pdfRenderer.Render(inputPath, size);
+                return pdfRenderer.Value.Render(inputPath, size);
             }
         case SupportedThumbnailKind.Xml:
-            return xmlRenderer.Render(inputPath, size);
+            return xmlRenderer.Value.Render(inputPath, size);
         case SupportedThumbnailKind.Html:
             return htmlMode == HtmlPreviewMode.RenderedPage
                 ? htmlPageRenderer.Render(inputPath, size)
-                : htmlCodeRenderer.Render(inputPath, size);
+                : htmlCodeRenderer.Value.Render(inputPath, size);
+        case SupportedThumbnailKind.Image:
+            return imageRenderer.Value.Render(inputPath, size);
         default:
             throw new NotSupportedException($"Unsupported file type for thumbnail rendering: {Path.GetExtension(inputPath)}");
     }
@@ -130,14 +147,16 @@ static async Task<int> RunPipeServerAsync()
     }
 
     using var htmlPageRenderer = new HtmlPageThumbnailRenderer();
-    var pdfRenderer = new PdfThumbnailRenderer();
-    var xmlRenderer = new XmlThumbnailRenderer();
-    var htmlCodeRenderer = new HtmlCodeThumbnailRenderer();
+    var pdfRenderer = new Lazy<PdfThumbnailRenderer>(() => new PdfThumbnailRenderer());
+    var xmlRenderer = new Lazy<XmlThumbnailRenderer>(() => new XmlThumbnailRenderer());
+    var htmlCodeRenderer = new Lazy<HtmlCodeThumbnailRenderer>(() => new HtmlCodeThumbnailRenderer());
+    var imageRenderer = new Lazy<ImageThumbnailRenderer>(() => new ImageThumbnailRenderer());
     var pdfLock = new object();
 
-    const long idleTimeoutTicks = 20_000L * TimeSpan.TicksPerMillisecond;
+    const long idleTimeoutTicks = 15_000L * TimeSpan.TicksPerMillisecond;
     var lastActivityTicks = DateTime.UtcNow.Ticks;
     var activeRequests = 0;
+    var completedCount = 0;
 
     while (true)
     {
@@ -210,6 +229,7 @@ static async Task<int> RunPipeServerAsync()
                             pdfRenderer,
                             xmlRenderer,
                             htmlCodeRenderer,
+                            imageRenderer,
                             pdfLock);
                         using var buffer = new MemoryStream((image.Width * image.Height * 4) + 12);
                         RawBitmapWriter.WriteFrame(image, buffer);
@@ -230,6 +250,10 @@ static async Task<int> RunPipeServerAsync()
             }
             finally
             {
+                if (Interlocked.Increment(ref completedCount) % 16 == 0)
+                {
+                    GC.Collect(1, GCCollectionMode.Optimized, blocking: false);
+                }
                 Interlocked.Exchange(ref lastActivityTicks, DateTime.UtcNow.Ticks);
                 Interlocked.Decrement(ref activeRequests);
             }

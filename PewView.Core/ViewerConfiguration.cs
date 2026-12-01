@@ -14,9 +14,15 @@ public sealed record ViewerConfiguration(
     string? ExecutablePath,
     string? XmlExecutablePath = null,
     string? HtmlExecutablePath = null,
-    HtmlPreviewMode HtmlPreviewMode = HtmlPreviewMode.CodeSummary)
+    HtmlPreviewMode HtmlPreviewMode = HtmlPreviewMode.CodeSummary,
+    string? ImageExecutablePath = null)
 {
-    public static ViewerConfiguration Empty { get; } = new((string?)null, (string?)null, (string?)null, HtmlPreviewMode.CodeSummary);
+    public static ViewerConfiguration Empty { get; } = new(
+        (string?)null,
+        (string?)null,
+        (string?)null,
+        HtmlPreviewMode.CodeSummary,
+        (string?)null);
 }
 
 public interface IConfigurationStore

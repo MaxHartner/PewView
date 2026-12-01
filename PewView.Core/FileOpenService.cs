@@ -19,7 +19,7 @@ public sealed class FileOpenService
         switch (ThumbnailKindDetector.Detect(filePath))
         {
             case SupportedThumbnailKind.Xml:
-                OpenWithFallback(filePath, configuration.XmlExecutablePath, "XML");
+                OpenWithFallback(filePath, configuration.XmlExecutablePath, "notepad.exe", "XML");
                 break;
             case SupportedThumbnailKind.Html:
                 OpenWithFallback(
@@ -27,7 +27,17 @@ public sealed class FileOpenService
                     !string.IsNullOrWhiteSpace(configuration.HtmlExecutablePath)
                         ? configuration.HtmlExecutablePath
                         : configuration.ExecutablePath,
+                    "notepad.exe",
                     "HTML");
+                break;
+            case SupportedThumbnailKind.Image:
+                OpenWithFallback(
+                    filePath,
+                    !string.IsNullOrWhiteSpace(configuration.ImageExecutablePath)
+                        ? configuration.ImageExecutablePath
+                        : configuration.ExecutablePath,
+                    "mspaint.exe",
+                    "image");
                 break;
             default:
                 _pdfOpenService.Open(filePath, configuration);
@@ -35,12 +45,16 @@ public sealed class FileOpenService
         }
     }
 
-    private static void OpenWithFallback(string filePath, string? configuredExecutable, string label)
+    private static void OpenWithFallback(
+        string filePath,
+        string? configuredExecutable,
+        string systemFallbackExe,
+        string label)
     {
         var target = configuredExecutable;
         if (string.IsNullOrWhiteSpace(target))
         {
-            target = Path.Combine(Environment.SystemDirectory, "notepad.exe");
+            target = Path.Combine(Environment.SystemDirectory, systemFallbackExe);
         }
 
         if (!File.Exists(target))

@@ -18,6 +18,7 @@
     <Resource Include="Assets\pewview-pdf.png" />
     <Resource Include="Assets\pewview-xml.png" />
     <Resource Include="Assets\pewview-html.png" />
+    <Resource Include="Assets\pewview-image.png" />
   </ItemGroup>
 
 </Project>

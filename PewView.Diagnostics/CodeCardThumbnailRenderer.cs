@@ -31,7 +31,7 @@ public static class CodeCardThumbnailRenderer
         string? headline,
         int size)
     {
-        var result = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+        var result = new Bitmap(size, size, PixelFormat.Format32bppPArgb);
         using var g = Graphics.FromImage(result);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;

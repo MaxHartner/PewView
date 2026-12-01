@@ -16,7 +16,8 @@ public sealed class ViewerConfigurationTests
                 @"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
                 @"C:\Windows\System32\notepad.exe",
                 @"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
-                HtmlPreviewMode.RenderedPage);
+                HtmlPreviewMode.RenderedPage,
+                @"C:\Windows\System32\mspaint.exe");
 
             store.Save(expected);
 
@@ -43,6 +44,7 @@ public sealed class ViewerConfigurationTests
             Assert.Null(loaded.XmlExecutablePath);
             Assert.Null(loaded.HtmlExecutablePath);
             Assert.Equal(HtmlPreviewMode.CodeSummary, loaded.HtmlPreviewMode);
+            Assert.Null(loaded.ImageExecutablePath);
         }
         finally
         {

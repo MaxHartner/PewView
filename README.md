@@ -2,22 +2,22 @@
 
 ![PewView icon](PewView.Settings/Assets/pewview.png)
 
-**PewView** adds fast Windows Explorer thumbnails and custom file-type icons for **PDF**, **XML**, and **HTML** files while letting you open each type in your preferred viewer or editor (Brave, Edge, Chrome, Firefox, VS Code, Notepad++, Notepad, or any custom executable).
+**PewView** adds fast Windows Explorer thumbnails and custom file-type icons for **PDF**, **XML**, **HTML**, and **30+ image formats** (`.webp`, `.jxl`, `.avif`, `.heic`, `.svg`, `.png`, `.jpg`, `.qoi`, `.psd`, `.exr`, `.hdr`, `.tga`, `.tiff`, `.gif`, `.bmp`, and more) while letting you open each type in your preferred app.
 
-- **PDF files**: Renders page 1 of the PDF as its thumbnail.
-- **XML files**: Renders a stylized, syntax-highlighted summary card featuring sampled tags from the document (`<recipe>`, `<ingredient>`, `<instructions>`) so you can tell both that it's XML and what it contains at a glance.
+- **PDF files**: Renders page 1 inside a crisp crimson-bordered document card with a `PDF` badge and `p.1` label so PDFs never look like plain images.
+- **XML files**: Renders a dark slate syntax-highlighted summary card featuring sampled tags (`<recipe>`, `<ingredient>`, `<instructions>`).
 - **HTML files (two selectable modes)**:
-  - **Code summary card *(default)***: Ultra-fast (~4 ms warm) midnight-plum card with an HTML5 crimson `HTML` badge, extracted `<title>` / `<h1>` headline, and key semantic tags (`<header>`, `<main>`, `<section>`).
-  - **Rendered page**: Live offscreen **WebView2** snapshot (scripts disabled, external network requests blocked) inside a distinct `HTML` mini-browser frame.
-- **When previews aren't shown** (Details, List, Small Icons, or "Always show icons, never thumbnails"): Explorer displays custom multi-resolution icons (`pewview-pdf.ico`, `pewview-xml.ico`, `pewview-html.ico`) instead of generic system icons.
+  - **Code summary card *(default)***: Ultra-fast (`~1.68 ms` warm, in-process C++17) midnight-plum card with an HTML5 crimson `HTML` badge, extracted `<title>` / `<h1>` headline, and semantic tags (`<header>`, `<main>`, `<section>`).
+  - **Rendered page**: Live offscreen sandboxed **WebView2** snapshot (scripts disabled, external network requests blocked) inside an `HTML` mini-browser frame.
+- **Image files**: Treats modern and classic formats alike — including `.webp`, `.jxl` (JPEG XL), `.avif`, `.heic`/`.heif`, `.svg`, `.qoi`, `.psd`, `.dds`, `.exr`, `.hdr`, `.tga`, `.tiff`, `.gif`, `.bmp`, `.png`, `.jpg`, `.ico` — with EXIF auto-orientation and a shared custom `IMG` icon when previews aren't shown.
 
 ---
 
 ## Screenshots
 
-| PewView Settings | XML Preview | HTML Code Card | HTML Rendered Page |
-| :---: | :---: | :---: | :---: |
-| ![PewView Settings](docs/screenshots/pewview-settings.png) | ![XML Thumbnail Preview](docs/screenshots/pewview-xml-preview.png) | ![HTML Code Card](docs/screenshots/pewview-html-code-preview.png) | ![HTML Rendered Page](docs/screenshots/pewview-html-rendered-preview.png) |
+| PewView Settings | PDF Preview | XML Preview | HTML Code Card | HTML Rendered Page |
+| :---: | :---: | :---: | :---: | :---: |
+| ![PewView Settings](docs/screenshots/pewview-settings.png) | ![PDF Preview](docs/screenshots/pewview-pdf-preview.png) | ![XML Preview](docs/screenshots/pewview-xml-preview.png) | ![HTML Code Card](docs/screenshots/pewview-html-code-preview.png) | ![HTML Rendered Page](docs/screenshots/pewview-html-rendered-preview.png) |
 
 ![PewView Setup](docs/screenshots/pewview-installer.png)
 
@@ -25,31 +25,28 @@
 
 ## Features
 
-- **Page-one PDF thumbnails** — Renders page 1 of `.pdf` files via 64-bit PDFium at the requested Explorer thumbnail size with transparent margins.
-- **Stylized XML & HTML code-card thumbnails** — Deterministically samples representative tags (preferring semantic HTML landmarks and readable tag lengths), decodes `<title>`/`<h1>` headlines for HTML, handles empty/tagless files with `<!-- empty -->` / `<!-- no tags -->`, and clamps ultra-long tags cleanly with `…`.
-- **Optional live HTML page rendering** — Uses the built-in Windows Evergreen WebView2 runtime in a sandboxed offline mode (scripts off, external HTTP/HTTPS blocked), falling back to the HTML code card automatically if a file is empty or WebView2 is unavailable.
-- **Custom file-type icons** — Ships crisp `16×16` through `256×256` `.ico` files for `.pdf`, `.xml`, and `.html`/`.htm`.
-- **High-speed zero-disk IPC** — `PewView.NativeShell.dll` connects to an on-demand named-pipe renderer (`PewView.Diagnostics.exe --server`, auto-exiting after 20s idle) and streams raw premultiplied BGRA pixels directly into a Win32 `CreateDIBSection` `HBITMAP` without writing temporary PNG files or debug logs on happy paths.
+- **Distinct PDF thumbnails** — Crimson border + `PDF` header bar keeps page 1 100% unobstructed while distinguishing PDFs from images at a glance.
+- **Universal image format support** — Fast GDI+ path for standard formats (`.png`, `.jpg`, `.bmp`, `.gif`, `.tiff`) and `Magick.NET-Q8-x64` (`128 MB` memory cap, frame `[0]`-only decoding for animations/multi-layer files) for `.webp`, `.jxl`, `.avif`, `.heic`, `.svg`, `.qoi`, `.psd`, `.exr`, `.hdr`, `.dds`, `.tga`, and more.
+- **Stylized XML & HTML code-card thumbnails** — Deterministically samples representative tags, decodes `<title>`/`<h1>` headlines for HTML, and handles empty/tagless/ultra-long-tag edge cases cleanly.
+- **Custom file-type icons** — Ships crisp `16×16`–`256×256` `.ico` files (`pewview-pdf.ico`, `pewview-xml.ico`, `pewview-html.ico`, `pewview-image.ico`) for Explorer non-preview views (preserving `.ico`/`.cur` self-icons).
+- **Automatic cache-refresh prompt** — Saving a changed HTML preview mode notifies Explorer (`SHChangeNotify`) and offers an immediate thumbnail cache refresh so existing folders update right away.
+- **Native C++17 in-process rendering + zero-disk IPC** — `PewView.NativeShell.dll` renders **PDF** (lazy `pdfium.dll` + GDI+), **XML**, **HTML Code cards**, and **WIC fast-path images** (PNG/JPG/BMP/GIF/TIFF) directly in-process with zero `.NET` worker spawn (`0 MB` worker RAM), while `PewView.Launcher.exe` is pure Win32 C++17. Exotic image formats and WebView2 HTML snapshots use an on-demand named-pipe worker (`PewView.Diagnostics.exe --server`, exiting after 15s idle) that streams `32bppPArgb` pixels directly into a Win32 `CreateDIBSection` `HBITMAP` with zero temp files.
 
 ---
 
 ## Performance & Storage Benchmarks
 
-Measured on Windows x64 (`256×256` thumbnails, 8 iterations per test via direct COM `IThumbnailProvider::GetThumbnail`):
+Measured on Windows x64 (`256×256` thumbnails via direct COM `IThumbnailProvider::GetThumbnail`):
 
-| Metric | Before (v1.1.0: one-shot + temp PNG) | After (v1.2.0: named-pipe + raw BGRA DIB) | Improvement |
-| --- | --- | --- | --- |
-| PDF warm median | `265.5 ms` | `67.1 ms` | **4.0× faster** |
-| PDF cold | `439.7 ms` | `274.4 ms` | **1.6× faster** |
-| XML warm median | `224.8 ms` | `3.37 ms` | **66.7× faster** |
-| XML cold | `294.5 ms` | `47.6 ms` | **6.2× faster** |
-| HTML Code card warm median | `226.3 ms` *(one-shot raw)* | `3.91 ms` | **57.9× faster** |
-| HTML Rendered page (WebView2) | `2,156 ms` *(headless Edge)* | `1,268 ms` | **1.7× faster** |
-| Temp disk writes / log spam | Temp PNG + ~250 B/call log | **0 bytes** *(errors/debug only)* | **100% eliminated** |
-| Installed payload (`release\payload`) | `33.1 MB` *(duplicate `pdfium.dll` + PDBs)* | `19.7 MB` *(includes WebView2 + 3 ICOs)* | **-40.3% smaller** |
-| Installer (`PewView-Setup.exe`) | `82.8 MB` | `76.4 MB` | **-6.4 MB smaller** |
-
-*Why Code Summary is the HTML default*: At Explorer's Medium icon size (`96×96`), `Code summary` stays sharp, readable, and ~324× faster than live browser capture (`3.91 ms` vs `1,268 ms`), while `Rendered page` remains one click away in PewView Settings.
+| Benchmark | v1.1.0 Baseline | v1.3.0 (C++17 In-Process + Pipe Worker) |
+| --- | --- | --- |
+| PDF warm median | `265.5 ms` | **`3.80 ms`** *(69.8× faster; cold `47.5 ms`, in-process C++17)* |
+| XML warm median | `224.8 ms` | **`1.62 ms`** *(139× faster; in-process C++17)* |
+| HTML Code card warm median | `226.3 ms` *(one-shot raw)* | **`1.68 ms`** *(135× faster; in-process C++17)* |
+| HTML Rendered page (WebView2) | `2,156 ms` *(headless Edge)* | **`1,457 ms`** *(512×418 CapturePreviewAsync)* |
+| Images (`1600×1200` → `256×256`) | — | **WIC C++17**: JPG `3.65 ms`, PNG `5.10 ms`; **Magick pipe**: SVG `31.4 ms`, QOI `60.7 ms`, WebP `74.0 ms`, AVIF `130.4 ms`, JXL `192.6 ms` |
+| Worker RAM (warm) | `50.8 MB` WS / `20.4 MB` Private | **`0 MB`** for PDF/XML/HTML-Code/PNG/JPG *(no `.NET` spawned)*; pipe worker `0 MB` after 15s idle |
+| Temp disk / log writes per run | Temp PNG + ~250 B/call log | **`0 bytes`** *(errors / `PEWVIEW_LOG=1` only)* |
 
 ---
 
@@ -66,46 +63,22 @@ Measured on Windows x64 (`256×256` thumbnails, 8 iterations per test via direct
 1. Download **`PewView-Setup.exe`** from the latest [GitHub Release](../../releases/latest).
 2. Run **`PewView-Setup.exe`** and click **Install PewView**.
 3. Approve the Administrator prompt so `PewView.NativeSetup.exe` can register the Explorer COM thumbnail handler in `HKLM`.
-4. **PewView Settings** opens automatically after installation:
-   - Choose your preferred **PDF viewer**, **XML viewer / editor**, and **HTML viewer / editor** (or click **Browse** to pick any `.exe`).
-   - Pick your preferred **HTML preview** style (**Code summary card** or **Rendered page**).
+4. **PewView Settings** opens automatically:
+   - Choose your preferred viewers/editors for **PDF**, **XML**, **HTML**, and **Images** (or click **Browse**).
+   - Pick your **HTML preview** style (**Code summary card** or **Rendered page**).
    - Click **Save settings**.
-5. *(Recommended for double-click forwarding & custom icons)* Open Windows **Settings > Apps > Default apps**, and set **PewView PDF** for `.pdf`, **PewView XML** for `.xml`, and **PewView HTML** for `.html` / `.htm`.
-6. Open a folder containing PDF, XML, or HTML files in File Explorer and switch between **Medium / Large / Extra large icons** (thumbnails) and **Details / List / Small icons** (custom file-type icons).
+5. *(Recommended for double-click forwarding & custom icons)* Set PewView as default for `.pdf`, `.xml`, `.html`/`.htm`, or image extensions in Windows **Settings > Apps > Default apps**.
 
 ### Refreshing Explorer's Thumbnail Cache
 
-If Explorer still shows old icons or cached thumbnails:
-- Open **PewView Settings** from the Start Menu and select **PewView > Refresh thumbnails**, **or**
-- Run as Administrator:
-  ```powershell
-  Start-Process "$env:LOCALAPPDATA\PewView\PewView.NativeSetup.exe" -ArgumentList '--refresh-thumbnails' -Verb RunAs -Wait
-  ```
+- **PewView Settings > PewView > Refresh thumbnails**, or
+- `Start-Process "$env:LOCALAPPDATA\PewView\PewView.NativeSetup.exe" -ArgumentList '--refresh-thumbnails' -Verb RunAs -Wait`
 
 ### Uninstalling
 
 - Windows **Settings > Apps > Installed apps > PewView**, or
 - **PewView Settings > PewView > Uninstall PewView**, or
 - `Start-Process "$env:LOCALAPPDATA\PewView\PewView-Setup.exe" -ArgumentList '--uninstall' -Verb RunAs -Wait`
-
----
-
-## How It Was Built
-
-| Component | Language / Stack | Role |
-| --- | --- | --- |
-| `PewView.NativeShell` | C++17, Win32 COM, Named Pipes, GDI `CreateDIBSection` | In-process COM thumbnail provider (`PewView.NativeShell.dll`) implementing `IThumbnailProvider`, `IInitializeWithFile`, `IInitializeWithStream`, and `IInitializeWithItem`. |
-| `PewView.NativeSetup` | C++17, Win32 Registry & Shell APIs | Registers/unregisters the COM CLSID, `.pdf` / `.xml` / `.html` / `.htm` shell extension keys, ProgIDs, custom `DefaultIcon` paths, and refreshes Explorer's thumbnail cache. |
-| `PewView.NativeProbe` | C++17, COM | Command-line harness to test `CoCreateInstance` and `IThumbnailProvider::GetThumbnail` directly without Explorer. |
-| `PewView.Diagnostics` | C# / .NET 8, `PdfiumViewer`, `Microsoft.Web.WebView2`, GDI+ | Runs as an on-demand named-pipe server (`--server`, 20s idle exit) or CLI tool (`--raw` / PNG output) to render PDF, XML, and HTML thumbnails. |
-| `PewView.Core` | C# / .NET 8 | Shared viewer discovery, `settings.json` persistence, magic-byte file sniffing (`ThumbnailKindDetector`), XML/HTML tag sampling (`XmlPreviewBuilder`, `HtmlPreviewBuilder`), and file open forwarding (`FileOpenService`). |
-| `PewView.Settings` | C# / WPF (.NET 8) | Desktop UI displaying custom icons and configuring target PDF/XML/HTML apps and HTML preview mode. |
-| `PewView.Launcher` | C# / WPF (.NET 8) | Registered open-command handler forwarding double-clicked files to the configured apps. |
-| `PewView.Installer` | C# / WPF (.NET 8, single-file) | Self-contained `PewView-Setup.exe` bundling `PewViewPayload.zip`, `icons/*.ico`, Start Menu shortcut creation, and uninstaller integration. |
-
-### Why the Shell Extension Was Rewritten in C++
-
-The original prototype implemented the Explorer COM thumbnail provider in C# using .NET COM hosting (`comhost.dll`). Hosting a managed .NET runtime directly inside Windows Explorer / `dllhost.exe` proved fragile across shell host processes, so the COM shell extension and setup tool were rewritten in **native C++17** (`PewView.NativeShell`) with static linking. The native DLL delegates thumbnail rendering over a local named pipe to an on-demand `PewView.Diagnostics.exe` worker and receives raw premultiplied BGRA frames straight into a Win32 DIB.
 
 ---
 
@@ -123,7 +96,7 @@ powershell -ExecutionPolicy Bypass -File .\build-release.ps1
 
 ## AI Disclosure
 
-**AI assistance was used extensively in building this project.** AI coding tools assisted with architecture design, the C# implementation, the native C++17 COM shell rewrite (`PewView.NativeShell`), the XML & HTML preview renderers, custom file-type icons, performance optimization & benchmarking, the WPF installer and settings UI, and documentation.
+**AI assistance was used extensively in building this project.** AI coding tools assisted with architecture design, the C# implementation, the native C++17 COM shell rewrite (`PewView.NativeShell`), the PDF/XML/HTML/image renderers, custom file-type icons, performance optimization & benchmarking, the WPF installer and settings UI, and documentation.
 
 ---
 

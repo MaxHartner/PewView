@@ -1,4 +1,6 @@
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 #include <shlwapi.h>
 #include <thumbcache.h>
@@ -7,6 +9,11 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+
+#include "NativeCommon.hpp"
+#include "NativePdfRenderer.hpp"
+#include "NativeCodeCardRenderer.hpp"
+#include "NativeImageRenderer.hpp"
 
 #pragma comment(lib, "shlwapi.lib")
 
@@ -139,15 +146,6 @@ static bool ReadRawBitmapFrame(HANDLE pipe, HBITMAP* bitmapOut) {
 
     *bitmapOut = dib;
     return true;
-}
-
-static std::string WideToUtf8(const std::wstring& wide) {
-    if (wide.empty()) return {};
-    int len = WideCharToMultiByte(CP_UTF8, 0, wide.data(), (int)wide.size(), nullptr, 0, nullptr, nullptr);
-    if (len <= 0) return {};
-    std::string utf8(len, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, wide.data(), (int)wide.size(), utf8.data(), len, nullptr, nullptr);
-    return utf8;
 }
 
 static std::wstring BuildPipeName() {
@@ -408,6 +406,36 @@ public:
         if (!bitmap || !alpha || file_.empty()) return E_INVALIDARG;
         *bitmap = nullptr;
         *alpha = WTSAT_ARGB;
+
+        PewFileKind kind = DetectFileKind(file_);
+        if (kind == PewFileKind::Pdf) {
+            *bitmap = RenderPdfThumbnailNative(g_module, file_, static_cast<int>(cx));
+            if (*bitmap) {
+                LogMessage(L"GetThumbnail succeeded via native C++17 PDFium", false);
+                return S_OK;
+            }
+        } else if (kind == PewFileKind::Xml) {
+            *bitmap = RenderXmlThumbnailNative(file_, static_cast<int>(cx));
+            if (*bitmap) {
+                LogMessage(L"GetThumbnail succeeded via native C++17 XML", false);
+                return S_OK;
+            }
+        } else if (kind == PewFileKind::Html) {
+            PewSettings settings = LoadPewSettings();
+            if (!settings.htmlRenderedMode) {
+                *bitmap = RenderHtmlCodeThumbnailNative(file_, static_cast<int>(cx));
+                if (*bitmap) {
+                    LogMessage(L"GetThumbnail succeeded via native C++17 HTML CodeCard", false);
+                    return S_OK;
+                }
+            }
+        } else if (kind == PewFileKind::ImageFast) {
+            *bitmap = RenderImageWicNative(file_, static_cast<int>(cx));
+            if (*bitmap) {
+                LogMessage(L"GetThumbnail succeeded via native C++17 WIC", false);
+                return S_OK;
+            }
+        }
 
         if (TryRenderViaPipe(file_, cx, bitmap)) {
             LogMessage(L"GetThumbnail succeeded via pipe", false);

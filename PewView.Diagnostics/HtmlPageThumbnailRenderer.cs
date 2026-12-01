@@ -10,9 +10,9 @@ namespace PewView.Diagnostics;
 
 public sealed class HtmlPageThumbnailRenderer : IDisposable
 {
-    private const int ViewportWidth = 800;
-    private const int ViewportHeight = 654;
-    private const int NavigationTimeoutMs = 2500;
+    private const int ViewportWidth = 512;
+    private const int ViewportHeight = 418;
+    private const int NavigationTimeoutMs = 2000;
 
     private readonly HtmlCodeThumbnailRenderer _fallbackRenderer = new();
     private readonly BlockingCollection<RenderJob> _jobs = new();
@@ -177,7 +177,15 @@ public sealed class HtmlPageThumbnailRenderer : IDisposable
             if (string.Equals(ext, ".html", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(ext, ".htm", StringComparison.OrdinalIgnoreCase))
             {
-                core.Navigate(new Uri(Path.GetFullPath(filePath)).AbsoluteUri);
+                var targetUri = new Uri(Path.GetFullPath(filePath)).AbsoluteUri;
+                if (string.Equals(core.Source, targetUri, StringComparison.OrdinalIgnoreCase))
+                {
+                    core.Reload();
+                }
+                else
+                {
+                    core.Navigate(targetUri);
+                }
             }
             else
             {
@@ -190,11 +198,12 @@ public sealed class HtmlPageThumbnailRenderer : IDisposable
                 core.Stop();
             }
 
-            await Task.Delay(60).ConfigureAwait(true);
-            using var pngStream = new MemoryStream();
-            await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, pngStream).ConfigureAwait(true);
-            pngStream.Position = 0;
-            using var pageShot = Image.FromStream(pngStream);
+            await Task.Delay(15).ConfigureAwait(true);
+
+            using var shotStream = new MemoryStream();
+            await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, shotStream).ConfigureAwait(true);
+            shotStream.Position = 0;
+            using var pageShot = Image.FromStream(shotStream);
             return ComposeFramedPreview(pageShot, size);
         }
         finally
@@ -206,7 +215,7 @@ public sealed class HtmlPageThumbnailRenderer : IDisposable
     private static Bitmap ComposeFramedPreview(Image pageShot, int size)
     {
         var theme = HtmlCodeThumbnailRenderer.HtmlTheme;
-        var result = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+        var result = new Bitmap(size, size, PixelFormat.Format32bppPArgb);
         using var g = Graphics.FromImage(result);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;

@@ -2,6 +2,7 @@
 using PewView.Core;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -16,12 +17,13 @@ public partial class MainWindow : Window
 
     private static readonly HtmlPreviewModeOption[] HtmlPreviewModes =
     [
-        new("Code summary card (fast, distinct HTML badge & tags)", HtmlPreviewMode.CodeSummary),
+        new("Code summary card (fast, ~4 ms, distinct HTML badge & tags)", HtmlPreviewMode.CodeSummary),
         new("Rendered page (live WebView2 snapshot, slower)", HtmlPreviewMode.RenderedPage)
     ];
 
     private readonly IConfigurationStore _configurationStore = new JsonConfigurationStore();
     private readonly IViewerDiscovery _viewerDiscovery = new WindowsViewerDiscovery();
+    private HtmlPreviewMode _savedHtmlPreviewMode = HtmlPreviewMode.CodeSummary;
 
     public MainWindow()
     {
@@ -35,11 +37,14 @@ public partial class MainWindow : Window
         var pdfCandidates = _viewerDiscovery.FindInstalledViewers();
         var xmlCandidates = _viewerDiscovery.FindInstalledXmlViewers();
         var htmlCandidates = _viewerDiscovery.FindInstalledHtmlViewers();
+        var imageCandidates = _viewerDiscovery.FindInstalledImageViewers();
 
         PopulateViewerBox(ViewerComboBox, pdfCandidates, config.ExecutablePath);
         PopulateViewerBox(XmlViewerComboBox, xmlCandidates, config.XmlExecutablePath, selectFirstIfUnset: true);
         PopulateViewerBox(HtmlViewerComboBox, htmlCandidates, config.HtmlExecutablePath, selectFirstIfUnset: true);
+        PopulateViewerBox(ImageViewerComboBox, imageCandidates, config.ImageExecutablePath, selectFirstIfUnset: true);
 
+        _savedHtmlPreviewMode = config.HtmlPreviewMode;
         HtmlPreviewModeComboBox.ItemsSource = HtmlPreviewModes;
         HtmlPreviewModeComboBox.SelectedValue = config.HtmlPreviewMode;
 
@@ -87,6 +92,9 @@ public partial class MainWindow : Window
     private void BrowseHtmlButton_Click(object sender, RoutedEventArgs e) =>
         BrowseForExecutable(HtmlViewerComboBox, "Choose an HTML viewer or editor");
 
+    private void BrowseImageButton_Click(object sender, RoutedEventArgs e) =>
+        BrowseForExecutable(ImageViewerComboBox, "Choose an image viewer");
+
     private void BrowseForExecutable(ComboBox targetBox, string title)
     {
         var dialog = new OpenFileDialog
@@ -115,18 +123,38 @@ public partial class MainWindow : Window
 
         var xmlViewer = XmlViewerComboBox.SelectedItem as ViewerCandidate;
         var htmlViewer = HtmlViewerComboBox.SelectedItem as ViewerCandidate;
+        var imageViewer = ImageViewerComboBox.SelectedItem as ViewerCandidate;
         var htmlMode = HtmlPreviewModeComboBox.SelectedValue is HtmlPreviewMode mode
             ? mode
             : HtmlPreviewMode.CodeSummary;
 
         try
         {
+            var previewModeChanged = htmlMode != _savedHtmlPreviewMode;
             _configurationStore.Save(new ViewerConfiguration(
                 pdfViewer.ExecutablePath,
                 xmlViewer?.ExecutablePath,
                 htmlViewer?.ExecutablePath,
-                htmlMode));
-            StatusTextBlock.Text = $"Saved. PDF -> {pdfViewer.DisplayName}, XML -> {xmlViewer?.DisplayName ?? "Notepad"}, HTML -> {htmlViewer?.DisplayName ?? pdfViewer.DisplayName} ({(htmlMode == HtmlPreviewMode.RenderedPage ? "Rendered" : "Code summary")}).";
+                htmlMode,
+                imageViewer?.ExecutablePath));
+            _savedHtmlPreviewMode = htmlMode;
+
+            SHChangeNotify(0x08000000, 0x0000, IntPtr.Zero, IntPtr.Zero);
+            StatusTextBlock.Text = $"Saved. PDF -> {pdfViewer.DisplayName}, XML -> {xmlViewer?.DisplayName ?? "Notepad"}, HTML -> {htmlViewer?.DisplayName ?? pdfViewer.DisplayName} ({(htmlMode == HtmlPreviewMode.RenderedPage ? "Rendered" : "Code summary")}), Images -> {imageViewer?.DisplayName ?? "Paint"}.";
+
+            if (previewModeChanged)
+            {
+                var answer = MessageBox.Show(
+                    this,
+                    "HTML preview style changed. Refresh Windows Explorer's thumbnail cache now so existing HTML thumbnails update immediately?",
+                    "Refresh Explorer Thumbnails",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+                if (answer == MessageBoxResult.Yes)
+                {
+                    StartThumbnailRefresh();
+                }
+            }
         }
         catch (IOException exception)
         {
@@ -138,7 +166,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private void RefreshThumbnails_Click(object sender, RoutedEventArgs e)
+    private void RefreshThumbnails_Click(object sender, RoutedEventArgs e) =>
+        StartThumbnailRefresh();
+
+    private void StartThumbnailRefresh()
     {
         var setup = Path.Combine(AppContext.BaseDirectory, "PewView.NativeSetup.exe");
         try
@@ -183,7 +214,10 @@ public partial class MainWindow : Window
 
     private void About_Click(object sender, RoutedEventArgs e)
     {
-        MessageBox.Show(this, "PewView 1.2\nPDF, XML, and HTML Explorer thumbnails, custom file icons, and viewer forwarding.",
+        MessageBox.Show(this, "PewView 1.3\nPDF, XML, HTML & image Explorer thumbnails, custom file icons, and viewer forwarding.",
             "About PewView", MessageBoxButton.OK, MessageBoxImage.Information);
     }
+
+    [DllImport("shell32.dll")]
+    private static extern void SHChangeNotify(int wEventId, int uFlags, IntPtr dwItem1, IntPtr dwItem2);
 }
