@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <AssemblyName>PewView-Setup</AssemblyName>
+    <ApplicationIcon>..\PewView.Settings\Assets\pewview.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\release\PewViewPayload.zip" LogicalName="PewViewPayload.zip" />
+    <Resource Include="..\PewView.Settings\Assets\pewview.ico">
+      <Link>Assets\pewview.ico</Link>
+      <LogicalName>Assets/pewview.ico</LogicalName>
+    </Resource>
+    <Resource Include="..\PewView.Settings\Assets\pewview.png">
+      <Link>Assets\pewview.png</Link>
+      <LogicalName>Assets/pewview.png</LogicalName>
+    </Resource>
+  </ItemGroup>
+</Project>

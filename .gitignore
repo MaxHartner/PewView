@@ -1,0 +1,15 @@
+# .NET build artifacts
+bin/
+obj/
+*.user
+*.suo
+.vs/
+
+# CMake / native build artifacts
+PewView.NativeShell/build/
+
+# Release staging and binaries
+release/
+
+# Runtime logs
+*.log
