@@ -8,7 +8,7 @@ set(CMAKE_WIN32_EXECUTABLE OFF)
 add_library(PewView.NativeShell SHARED PewView.NativeShell.cpp)
 set_target_properties(PewView.NativeShell PROPERTIES PREFIX "")
 target_compile_definitions(PewView.NativeShell PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN)
-target_link_libraries(PewView.NativeShell PRIVATE shlwapi gdiplus ole32 oleaut32 advapi32 gdi32 user32 shell32)
+target_link_libraries(PewView.NativeShell PRIVATE shlwapi ole32 oleaut32 advapi32 gdi32 user32 shell32)
 target_link_options(PewView.NativeShell PRIVATE -static -static-libgcc -static-libstdc++)
 
 add_executable(PewView.NativeSetup PewView.NativeSetup.cpp)

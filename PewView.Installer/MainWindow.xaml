@@ -11,7 +11,7 @@
         </StackPanel>
         <StackPanel Grid.Row="1" VerticalAlignment="Center">
             <TextBlock Text="Clean thumbnails. Your favorite viewer." FontSize="23" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
-            <TextBlock Text="PewView renders page-one PDF thumbnails, stylized XML previews, and custom file icons in Explorer, then forwards opens to the apps you choose." TextWrapping="Wrap" Margin="0,12,20,24" FontSize="15" Foreground="{StaticResource Muted}"/>
+            <TextBlock Text="PewView renders page-one PDF thumbnails, XML &amp; HTML previews, and custom file icons in Explorer, then forwards opens to the apps you choose." TextWrapping="Wrap" Margin="0,12,20,24" FontSize="15" Foreground="{StaticResource Muted}"/>
             <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="18">
                 <StackPanel>
                     <TextBlock Text="What will be installed" FontWeight="SemiBold" FontSize="15" Foreground="{StaticResource Ink}"/>

@@ -16,16 +16,26 @@ public sealed class FileOpenService
             throw new FileNotFoundException("The file could not be found.", filePath);
         }
 
-        if (ThumbnailKindDetector.Detect(filePath) == SupportedThumbnailKind.Xml)
+        switch (ThumbnailKindDetector.Detect(filePath))
         {
-            OpenXml(filePath, configuration.XmlExecutablePath);
-            return;
+            case SupportedThumbnailKind.Xml:
+                OpenWithFallback(filePath, configuration.XmlExecutablePath, "XML");
+                break;
+            case SupportedThumbnailKind.Html:
+                OpenWithFallback(
+                    filePath,
+                    !string.IsNullOrWhiteSpace(configuration.HtmlExecutablePath)
+                        ? configuration.HtmlExecutablePath
+                        : configuration.ExecutablePath,
+                    "HTML");
+                break;
+            default:
+                _pdfOpenService.Open(filePath, configuration);
+                break;
         }
-
-        _pdfOpenService.Open(filePath, configuration);
     }
 
-    private static void OpenXml(string filePath, string? configuredExecutable)
+    private static void OpenWithFallback(string filePath, string? configuredExecutable, string label)
     {
         var target = configuredExecutable;
         if (string.IsNullOrWhiteSpace(target))
@@ -35,7 +45,7 @@ public sealed class FileOpenService
 
         if (!File.Exists(target))
         {
-            throw new FileNotFoundException("The configured XML viewer could not be found.", target);
+            throw new FileNotFoundException($"The configured {label} viewer could not be found.", target);
         }
 
         Process.Start(new ProcessStartInfo

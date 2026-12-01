@@ -12,6 +12,14 @@ namespace PewView.Settings;
 /// </summary>
 public partial class MainWindow : Window
 {
+    private sealed record HtmlPreviewModeOption(string DisplayName, HtmlPreviewMode Mode);
+
+    private static readonly HtmlPreviewModeOption[] HtmlPreviewModes =
+    [
+        new("Code summary card (fast, distinct HTML badge & tags)", HtmlPreviewMode.CodeSummary),
+        new("Rendered page (live WebView2 snapshot, slower)", HtmlPreviewMode.RenderedPage)
+    ];
+
     private readonly IConfigurationStore _configurationStore = new JsonConfigurationStore();
     private readonly IViewerDiscovery _viewerDiscovery = new WindowsViewerDiscovery();
 
@@ -26,13 +34,18 @@ public partial class MainWindow : Window
         var config = _configurationStore.Load();
         var pdfCandidates = _viewerDiscovery.FindInstalledViewers();
         var xmlCandidates = _viewerDiscovery.FindInstalledXmlViewers();
+        var htmlCandidates = _viewerDiscovery.FindInstalledHtmlViewers();
 
         PopulateViewerBox(ViewerComboBox, pdfCandidates, config.ExecutablePath);
         PopulateViewerBox(XmlViewerComboBox, xmlCandidates, config.XmlExecutablePath, selectFirstIfUnset: true);
+        PopulateViewerBox(HtmlViewerComboBox, htmlCandidates, config.HtmlExecutablePath, selectFirstIfUnset: true);
+
+        HtmlPreviewModeComboBox.ItemsSource = HtmlPreviewModes;
+        HtmlPreviewModeComboBox.SelectedValue = config.HtmlPreviewMode;
 
         StatusTextBlock.Text = pdfCandidates.Count == 0
             ? "No supported PDF viewers were detected. Use Browse to choose an executable."
-            : "PewView will render Explorer thumbnails, show custom file icons, and forward opens to your selected apps.";
+            : "PewView renders Explorer thumbnails, shows custom file icons, and forwards opens to your selected apps.";
     }
 
     private static void PopulateViewerBox(
@@ -71,6 +84,9 @@ public partial class MainWindow : Window
     private void BrowseXmlButton_Click(object sender, RoutedEventArgs e) =>
         BrowseForExecutable(XmlViewerComboBox, "Choose an XML viewer or editor");
 
+    private void BrowseHtmlButton_Click(object sender, RoutedEventArgs e) =>
+        BrowseForExecutable(HtmlViewerComboBox, "Choose an HTML viewer or editor");
+
     private void BrowseForExecutable(ComboBox targetBox, string title)
     {
         var dialog = new OpenFileDialog
@@ -98,15 +114,19 @@ public partial class MainWindow : Window
         }
 
         var xmlViewer = XmlViewerComboBox.SelectedItem as ViewerCandidate;
+        var htmlViewer = HtmlViewerComboBox.SelectedItem as ViewerCandidate;
+        var htmlMode = HtmlPreviewModeComboBox.SelectedValue is HtmlPreviewMode mode
+            ? mode
+            : HtmlPreviewMode.CodeSummary;
 
         try
         {
             _configurationStore.Save(new ViewerConfiguration(
                 pdfViewer.ExecutablePath,
-                xmlViewer?.ExecutablePath));
-            StatusTextBlock.Text = xmlViewer is not null
-                ? $"Saved. PDFs open with {pdfViewer.DisplayName} and XML files open with {xmlViewer.DisplayName}."
-                : $"Saved. PDFs will open with {pdfViewer.DisplayName}.";
+                xmlViewer?.ExecutablePath,
+                htmlViewer?.ExecutablePath,
+                htmlMode));
+            StatusTextBlock.Text = $"Saved. PDF -> {pdfViewer.DisplayName}, XML -> {xmlViewer?.DisplayName ?? "Notepad"}, HTML -> {htmlViewer?.DisplayName ?? pdfViewer.DisplayName} ({(htmlMode == HtmlPreviewMode.RenderedPage ? "Rendered" : "Code summary")}).";
         }
         catch (IOException exception)
         {
@@ -163,7 +183,7 @@ public partial class MainWindow : Window
 
     private void About_Click(object sender, RoutedEventArgs e)
     {
-        MessageBox.Show(this, "PewView 1.1\nPDF & XML Explorer thumbnails, custom file icons, and viewer forwarding.",
+        MessageBox.Show(this, "PewView 1.2\nPDF, XML, and HTML Explorer thumbnails, custom file icons, and viewer forwarding.",
             "About PewView", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 }

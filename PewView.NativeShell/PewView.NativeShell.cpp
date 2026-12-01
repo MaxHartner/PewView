@@ -2,19 +2,13 @@
 #include <windows.h>
 #include <shlwapi.h>
 #include <thumbcache.h>
-#include <gdiplus.h>
 #include <objbase.h>
 #include <shobjidl.h>
+#include <cstdint>
 #include <string>
 #include <vector>
-#include <cstdio>
-#include <fstream>
-#include <algorithm>
 
 #pragma comment(lib, "shlwapi.lib")
-#pragma comment(lib, "gdiplus.lib")
-
-using namespace Gdiplus;
 
 static const CLSID CLSID_PewViewThumbnail =
 { 0xc7c68c10, 0x7d4d, 0x4df2, { 0x9e, 0x6b, 0x6a, 0xb2, 0xa0, 0xdc, 0x7a, 0x02 } };
@@ -31,37 +25,298 @@ static const IID IID_PewViewInitializeWithStream =
 static const IID IID_PewViewInitializeWithItem =
 { 0x7f73be3f, 0xfb79, 0x493c, { 0xa6, 0xc7, 0x7e, 0xe1, 0x4e, 0x24, 0x58, 0x41 } };
 static const wchar_t* const kClsidText = L"{C7C68C10-7D4D-4DF2-9E6B-6AB2A0DC7A02}";
+
 static HMODULE g_module;
 static long g_objects;
-static ULONG_PTR g_gdiplusToken;
-static INIT_ONCE g_gdiplusOnce = INIT_ONCE_STATIC_INIT;
-static const bool kGreenProofMode = false;
+static CRITICAL_SECTION g_spawnLock;
+static INIT_ONCE g_spawnLockOnce = INIT_ONCE_STATIC_INIT;
 
-static BOOL CALLBACK StartGdiplus(PINIT_ONCE, PVOID, PVOID*) {
-    GdiplusStartupInput input;
-    return GdiplusStartup(&g_gdiplusToken, &input, nullptr) == Ok;
+static BOOL CALLBACK InitSpawnLock(PINIT_ONCE, PVOID, PVOID*) {
+    InitializeCriticalSection(&g_spawnLock);
+    return TRUE;
 }
 
 static std::wstring ModuleDirectory() {
-    wchar_t path[MAX_PATH];
+    wchar_t path[MAX_PATH]{};
     GetModuleFileNameW(g_module, path, MAX_PATH);
     PathRemoveFileSpecW(path);
     return path;
 }
 
-static void Log(const wchar_t* message) {
+static bool IsVerboseLoggingEnabled() {
+    wchar_t value[8]{};
+    return GetEnvironmentVariableW(L"PEWVIEW_LOG", value, ARRAYSIZE(value)) > 0 && value[0] == L'1';
+}
+
+static void LogMessage(const wchar_t* message, bool isError) {
+    if (!isError && !IsVerboseLoggingEnabled()) {
+        return;
+    }
+
     auto path = ModuleDirectory() + L"\\pewview-native.log";
-    HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ,
+    HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
         nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) return;
+
+    LARGE_INTEGER fileSize{};
+    if (GetFileSizeEx(file, &fileSize) && fileSize.QuadPart > 64 * 1024) {
+        CloseHandle(file);
+        file = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return;
+    }
+
     SYSTEMTIME now;
     GetLocalTime(&now);
     wchar_t line[512];
     wsprintfW(line, L"%04d-%02d-%02dT%02d:%02d:%02d %s\r\n",
         now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, message);
-    DWORD written;
+    DWORD written = 0;
     WriteFile(file, line, (DWORD)(wcslen(line) * sizeof(wchar_t)), &written, nullptr);
     CloseHandle(file);
+}
+
+static bool ReadExact(HANDLE handle, void* buffer, DWORD totalBytes) {
+    auto* dest = static_cast<uint8_t*>(buffer);
+    DWORD offset = 0;
+    while (offset < totalBytes) {
+        DWORD read = 0;
+        if (!ReadFile(handle, dest + offset, totalBytes - offset, &read, nullptr) || read == 0) {
+            return false;
+        }
+        offset += read;
+    }
+    return true;
+}
+
+static bool WriteExact(HANDLE handle, const void* buffer, DWORD totalBytes) {
+    const auto* src = static_cast<const uint8_t*>(buffer);
+    DWORD offset = 0;
+    while (offset < totalBytes) {
+        DWORD written = 0;
+        if (!WriteFile(handle, src + offset, totalBytes - offset, &written, nullptr) || written == 0) {
+            return false;
+        }
+        offset += written;
+    }
+    return true;
+}
+
+static bool ReadRawBitmapFrame(HANDLE pipe, HBITMAP* bitmapOut) {
+    *bitmapOut = nullptr;
+    int32_t header[3]{};
+    if (!ReadExact(pipe, header, sizeof(header))) {
+        return false;
+    }
+
+    int32_t status = header[0];
+    int32_t width = header[1];
+    int32_t height = header[2];
+    if (status != 0 || width <= 0 || width > 1024 || height <= 0 || height > 1024) {
+        return false;
+    }
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = width;
+    bmi.bmiHeader.biHeight = -height; // Top-down DIB matching GDI+ 32bppPArgb
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void* bits = nullptr;
+    HBITMAP dib = CreateDIBSection(nullptr, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!dib || !bits) {
+        if (dib) DeleteObject(dib);
+        return false;
+    }
+
+    DWORD pixelBytes = static_cast<DWORD>(width) * static_cast<DWORD>(height) * 4u;
+    if (!ReadExact(pipe, bits, pixelBytes)) {
+        DeleteObject(dib);
+        return false;
+    }
+
+    *bitmapOut = dib;
+    return true;
+}
+
+static std::string WideToUtf8(const std::wstring& wide) {
+    if (wide.empty()) return {};
+    int len = WideCharToMultiByte(CP_UTF8, 0, wide.data(), (int)wide.size(), nullptr, 0, nullptr, nullptr);
+    if (len <= 0) return {};
+    std::string utf8(len, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide.data(), (int)wide.size(), utf8.data(), len, nullptr, nullptr);
+    return utf8;
+}
+
+static std::wstring BuildPipeName() {
+    DWORD sessionId = 0;
+    ProcessIdToSessionId(GetCurrentProcessId(), &sessionId);
+    return L"\\\\.\\pipe\\PewViewRendererV1_" + std::to_wstring(sessionId);
+}
+
+static HANDLE TryConnectOrStartServer(const std::wstring& pipeName) {
+    HANDLE pipe = CreateFileW(pipeName.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (pipe != INVALID_HANDLE_VALUE) {
+        return pipe;
+    }
+
+    DWORD err = GetLastError();
+    if (err == ERROR_PIPE_BUSY) {
+        if (WaitNamedPipeW(pipeName.c_str(), 2000)) {
+            return CreateFileW(pipeName.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        }
+        return INVALID_HANDLE_VALUE;
+    }
+
+    if (err != ERROR_FILE_NOT_FOUND) {
+        return INVALID_HANDLE_VALUE;
+    }
+
+    InitOnceExecuteOnce(&g_spawnLockOnce, InitSpawnLock, nullptr, nullptr);
+    EnterCriticalSection(&g_spawnLock);
+
+    // Another thread may have started the server while we waited on the lock.
+    pipe = CreateFileW(pipeName.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (pipe != INVALID_HANDLE_VALUE) {
+        LeaveCriticalSection(&g_spawnLock);
+        return pipe;
+    }
+
+    auto dir = ModuleDirectory();
+    auto helper = dir + L"\\PewView.Diagnostics.exe";
+    std::wstring command = L"\"" + helper + L"\" --server";
+    std::vector<wchar_t> cmdBuf(command.begin(), command.end());
+    cmdBuf.push_back(L'\0');
+
+    STARTUPINFOW si{ sizeof(si) };
+    PROCESS_INFORMATION pi{};
+    BOOL launched = CreateProcessW(
+        nullptr,
+        cmdBuf.data(),
+        nullptr,
+        nullptr,
+        FALSE,
+        CREATE_NO_WINDOW,
+        nullptr,
+        dir.c_str(),
+        &si,
+        &pi);
+
+    if (launched) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    } else {
+        LogMessage(L"CreateProcessW --server failed", true);
+    }
+
+    LeaveCriticalSection(&g_spawnLock);
+    if (!launched) {
+        return INVALID_HANDLE_VALUE;
+    }
+
+    for (int attempt = 0; attempt < 150; ++attempt) {
+        pipe = CreateFileW(pipeName.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (pipe != INVALID_HANDLE_VALUE) {
+            return pipe;
+        }
+
+        DWORD cerr = GetLastError();
+        if (cerr == ERROR_PIPE_BUSY) {
+            if (WaitNamedPipeW(pipeName.c_str(), 500)) {
+                pipe = CreateFileW(pipeName.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+                if (pipe != INVALID_HANDLE_VALUE) return pipe;
+            }
+        } else if (cerr != ERROR_FILE_NOT_FOUND) {
+            return INVALID_HANDLE_VALUE;
+        }
+        Sleep(10);
+    }
+
+    LogMessage(L"Timed out connecting to pipe server", true);
+    return INVALID_HANDLE_VALUE;
+}
+
+static bool TryRenderViaPipe(const std::wstring& filePath, UINT cx, HBITMAP* bitmapOut) {
+    wchar_t disabled[8]{};
+    if (GetEnvironmentVariableW(L"PEWVIEW_DISABLE_PIPE", disabled, ARRAYSIZE(disabled)) > 0 && disabled[0] == L'1') {
+        return false;
+    }
+
+    auto pipeName = BuildPipeName();
+    HANDLE pipe = TryConnectOrStartServer(pipeName);
+    if (pipe == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+
+    auto utf8Path = WideToUtf8(filePath);
+    if (utf8Path.empty() || utf8Path.size() > 32768) {
+        CloseHandle(pipe);
+        return false;
+    }
+
+    int32_t reqHeader[2] = { static_cast<int32_t>(cx), static_cast<int32_t>(utf8Path.size()) };
+    bool ok = WriteExact(pipe, reqHeader, sizeof(reqHeader))
+        && WriteExact(pipe, utf8Path.data(), static_cast<DWORD>(utf8Path.size()))
+        && ReadRawBitmapFrame(pipe, bitmapOut);
+
+    CloseHandle(pipe);
+    return ok;
+}
+
+static HRESULT RenderViaRawProcess(const std::wstring& filePath, UINT cx, HBITMAP* bitmapOut) {
+    SECURITY_ATTRIBUTES sa{ sizeof(sa), nullptr, TRUE };
+    HANDLE readPipe = nullptr;
+    HANDLE writePipe = nullptr;
+    if (!CreatePipe(&readPipe, &writePipe, &sa, 0)) {
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+    SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0);
+
+    auto dir = ModuleDirectory();
+    auto helper = dir + L"\\PewView.Diagnostics.exe";
+    std::wstring command = L"\"" + helper + L"\" \"" + filePath + L"\" --raw --size " + std::to_wstring(cx);
+    std::vector<wchar_t> commandBuffer(command.begin(), command.end());
+    commandBuffer.push_back(L'\0');
+
+    STARTUPINFOW startup{ sizeof(startup) };
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdOutput = writePipe;
+    startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    startup.hStdInput = INVALID_HANDLE_VALUE;
+
+    PROCESS_INFORMATION process{};
+    BOOL launched = CreateProcessW(nullptr, commandBuffer.data(), nullptr, nullptr, TRUE,
+        CREATE_NO_WINDOW, nullptr, dir.c_str(), &startup, &process);
+    CloseHandle(writePipe);
+
+    if (!launched) {
+        DWORD err = GetLastError();
+        CloseHandle(readPipe);
+        LogMessage(L"Could not start renderer helper", true);
+        return HRESULT_FROM_WIN32(err);
+    }
+
+    bool frameOk = ReadRawBitmapFrame(readPipe, bitmapOut);
+    CloseHandle(readPipe);
+
+    WaitForSingleObject(process.hProcess, 15000);
+    DWORD exitCode = 1;
+    GetExitCodeProcess(process.hProcess, &exitCode);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+
+    if (!frameOk || exitCode != 0 || !*bitmapOut) {
+        if (*bitmapOut) {
+            DeleteObject(*bitmapOut);
+            *bitmapOut = nullptr;
+        }
+        LogMessage(L"Renderer helper failed", true);
+        return E_FAIL;
+    }
+
+    return S_OK;
 }
 
 class ThumbnailProvider final : public IThumbnailProvider, public IInitializeWithFile, public IInitializeWithStream, public IInitializeWithItem {
@@ -69,7 +324,7 @@ class ThumbnailProvider final : public IThumbnailProvider, public IInitializeWit
     std::wstring file_;
     std::wstring temporaryFile_;
 public:
-    ThumbnailProvider() { InterlockedIncrement(&g_objects); Log(L"Provider constructed"); }
+    ThumbnailProvider() { InterlockedIncrement(&g_objects); LogMessage(L"Provider constructed", false); }
     ~ThumbnailProvider() {
         if (!temporaryFile_.empty()) DeleteFileW(temporaryFile_.c_str());
         InterlockedDecrement(&g_objects);
@@ -86,12 +341,8 @@ public:
             *object = static_cast<IInitializeWithStream*>(this);
         else if (iid == IID_PewViewInitializeWithItem)
             *object = static_cast<IInitializeWithItem*>(this);
-        else {
-            wchar_t iidText[64]{};
-            StringFromGUID2(iid, iidText, ARRAYSIZE(iidText));
-            Log(iidText);
+        else
             return E_NOINTERFACE;
-        }
         AddRef();
         return S_OK;
     }
@@ -105,7 +356,7 @@ public:
     HRESULT STDMETHODCALLTYPE Initialize(LPCWSTR filePath, DWORD) override {
         if (!filePath || !*filePath) return E_INVALIDARG;
         file_ = filePath;
-        Log(L"Initialize called");
+        LogMessage(L"Initialize called", false);
         return S_OK;
     }
 
@@ -138,7 +389,7 @@ public:
         }
         temporaryFile_ = temporaryPath;
         file_ = temporaryPath;
-        Log(L"InitializeWithStream called");
+        LogMessage(L"InitializeWithStream called", false);
         return S_OK;
     }
 
@@ -149,7 +400,7 @@ public:
         if (FAILED(result)) return result;
         file_ = path;
         CoTaskMemFree(path);
-        Log(L"InitializeWithItem called");
+        LogMessage(L"InitializeWithItem called", false);
         return S_OK;
     }
 
@@ -158,70 +409,16 @@ public:
         *bitmap = nullptr;
         *alpha = WTSAT_ARGB;
 
-        if (!InitOnceExecuteOnce(&g_gdiplusOnce, StartGdiplus, nullptr, nullptr)) {
-            Log(L"Could not initialize GDI+");
-            return E_FAIL;
-        }
-
-        if (kGreenProofMode) {
-            Bitmap proof(cx, cx, PixelFormat32bppARGB);
-            Graphics graphics(&proof);
-            graphics.Clear(Color(255, 0, 220, 80));
-            if (proof.GetHBITMAP(Color(255, 0, 220, 80), bitmap) != Ok || !*bitmap) {
-                return E_FAIL;
-            }
-            Log(L"GetThumbnail returned green proof bitmap");
+        if (TryRenderViaPipe(file_, cx, bitmap)) {
+            LogMessage(L"GetThumbnail succeeded via pipe", false);
             return S_OK;
         }
 
-        auto output = ModuleDirectory() + L"\\pewview-thumb-" +
-            std::to_wstring(GetCurrentProcessId()) + L"-" +
-            std::to_wstring(GetTickCount64()) + L".png";
-        auto helper = ModuleDirectory() + L"\\PewView.Diagnostics.exe";
-        std::wstring command = L"\"" + helper + L"\" \"" + file_ + L"\" \"" + output +
-            L"\" --size " + std::to_wstring(cx);
-        std::vector<wchar_t> commandBuffer(command.begin(), command.end());
-        commandBuffer.push_back(L'\0');
-        STARTUPINFOW startup{ sizeof(startup) };
-        PROCESS_INFORMATION process{};
-        BOOL launched = CreateProcessW(nullptr, commandBuffer.data(), nullptr, nullptr, FALSE,
-            CREATE_NO_WINDOW, nullptr, ModuleDirectory().c_str(), &startup, &process);
-        if (!launched) {
-            Log(L"Could not start renderer helper");
-            return HRESULT_FROM_WIN32(GetLastError());
+        HRESULT hr = RenderViaRawProcess(file_, cx, bitmap);
+        if (SUCCEEDED(hr)) {
+            LogMessage(L"GetThumbnail succeeded via raw fallback", false);
         }
-        WaitForSingleObject(process.hProcess, 30000);
-        DWORD exitCode = 1;
-        GetExitCodeProcess(process.hProcess, &exitCode);
-        CloseHandle(process.hThread);
-        CloseHandle(process.hProcess);
-        if (exitCode != 0) {
-            DeleteFileW(output.c_str());
-            Log(L"Renderer helper failed");
-            return E_FAIL;
-        }
-
-        auto* image = Image::FromFile(output.c_str(), FALSE);
-        if (!image || image->GetLastStatus() != Ok) {
-            DeleteFileW(output.c_str());
-            delete image;
-            Log(L"Could not load rendered PNG");
-            return E_FAIL;
-        }
-        Color background(0, 0, 0, 0);
-        Bitmap* bitmapImage = new Bitmap(cx, cx, PixelFormat32bppARGB);
-        Graphics graphics(bitmapImage);
-        graphics.Clear(background);
-        graphics.DrawImage(image, 0, 0, cx, cx);
-        delete image;
-        DeleteFileW(output.c_str());
-        HBITMAP result = nullptr;
-        bitmapImage->GetHBITMAP(background, &result);
-        delete bitmapImage;
-        if (!result) return E_FAIL;
-        *bitmap = result;
-        Log(L"GetThumbnail succeeded");
-        return S_OK;
+        return hr;
     }
 };
 

@@ -22,8 +22,10 @@ struct SupportedFileType {
 };
 
 static const SupportedFileType kSupportedTypes[] = {
-    { L".pdf", L"PewView.Pdf", L"PewView PDF", L"pewview-pdf.ico" },
-    { L".xml", L"PewView.Xml", L"PewView XML", L"pewview-xml.ico" }
+    { L".pdf",  L"PewView.Pdf",  L"PewView PDF",  L"pewview-pdf.ico" },
+    { L".xml",  L"PewView.Xml",  L"PewView XML",  L"pewview-xml.ico" },
+    { L".html", L"PewView.Html", L"PewView HTML", L"pewview-html.ico" },
+    { L".htm",  L"PewView.Html", L"PewView HTML", L"pewview-html.ico" }
 };
 
 static std::wstring Directory() {
@@ -120,7 +122,7 @@ static bool RegisterProvider() {
             dir + L"\\icons\\pewview-pdf.ico,0")
         && SetValue(HKEY_CURRENT_USER, capabilitiesKey, L"ApplicationName", L"PewView")
         && SetValue(HKEY_CURRENT_USER, capabilitiesKey, L"ApplicationDescription",
-            L"PDF and XML thumbnails with custom file icons and viewer forwarding")
+            L"PDF, XML, and HTML thumbnails with custom file icons and viewer forwarding")
         && SetValue(HKEY_CURRENT_USER, L"Software\\RegisteredApplications", L"PewView", capabilitiesKey);
 
     if (!ok) return false;

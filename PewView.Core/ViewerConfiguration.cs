@@ -1,10 +1,22 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace PewView.Core;
 
-public sealed record ViewerConfiguration(string? ExecutablePath, string? XmlExecutablePath = null)
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum HtmlPreviewMode
 {
-    public static ViewerConfiguration Empty { get; } = new((string?)null, (string?)null);
+    CodeSummary = 0,
+    RenderedPage = 1
+}
+
+public sealed record ViewerConfiguration(
+    string? ExecutablePath,
+    string? XmlExecutablePath = null,
+    string? HtmlExecutablePath = null,
+    HtmlPreviewMode HtmlPreviewMode = HtmlPreviewMode.CodeSummary)
+{
+    public static ViewerConfiguration Empty { get; } = new((string?)null, (string?)null, (string?)null, HtmlPreviewMode.CodeSummary);
 }
 
 public interface IConfigurationStore

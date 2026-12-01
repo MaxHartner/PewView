@@ -14,7 +14,9 @@ public sealed class ViewerConfigurationTests
             var store = new JsonConfigurationStore(path);
             var expected = new ViewerConfiguration(
                 @"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
-                @"C:\Windows\System32\notepad.exe");
+                @"C:\Windows\System32\notepad.exe",
+                @"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+                HtmlPreviewMode.RenderedPage);
 
             store.Save(expected);
 
@@ -39,6 +41,8 @@ public sealed class ViewerConfigurationTests
 
             Assert.Equal(@"C:\Apps\brave.exe", loaded.ExecutablePath);
             Assert.Null(loaded.XmlExecutablePath);
+            Assert.Null(loaded.HtmlExecutablePath);
+            Assert.Equal(HtmlPreviewMode.CodeSummary, loaded.HtmlPreviewMode);
         }
         finally
         {

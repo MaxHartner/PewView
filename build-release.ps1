@@ -18,7 +18,8 @@ New-Item -ItemType Directory -Path $iconsStage -Force | Out-Null
 
 foreach ($project in @("PewView.Settings", "PewView.Launcher", "PewView.Diagnostics")) {
     dotnet publish (Join-Path $root "$project\$project.csproj") `
-        -c Release -r win-x64 --self-contained false -o $stage
+        -c Release -r win-x64 --self-contained false `
+        -p:DebugType=none -p:DebugSymbols=false -o $stage
     if ($LASTEXITCODE -ne 0) { throw "Publishing $project failed." }
 }
 
@@ -26,6 +27,7 @@ Copy-Item (Join-Path $nativeBuild "PewView.NativeShell.dll") $stage -Force
 Copy-Item (Join-Path $nativeBuild "PewView.NativeSetup.exe") $stage -Force
 Copy-Item (Join-Path $root "PewView.Settings\Assets\pewview-pdf.ico") $iconsStage -Force
 Copy-Item (Join-Path $root "PewView.Settings\Assets\pewview-xml.ico") $iconsStage -Force
+Copy-Item (Join-Path $root "PewView.Settings\Assets\pewview-html.ico") $iconsStage -Force
 
 Compress-Archive -Path (Join-Path $stage "*") `
     -DestinationPath (Join-Path $root "release\PewViewPayload.zip") -Force
@@ -34,6 +36,7 @@ dotnet publish (Join-Path $root "PewView.Installer\PewView.Installer.csproj") `
     -c Release -r win-x64 --self-contained true `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
     -p:EnableCompressionInSingleFile=true `
+    -p:DebugType=none -p:DebugSymbols=false `
     -o $installerOutput
 if ($LASTEXITCODE -ne 0) { throw "Publishing the installer failed." }
 

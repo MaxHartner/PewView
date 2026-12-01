@@ -4,7 +4,8 @@ public enum SupportedThumbnailKind
 {
     Unknown = 0,
     Pdf = 1,
-    Xml = 2
+    Xml = 2,
+    Html = 3
 }
 
 public static class ThumbnailKindDetector
@@ -22,6 +23,12 @@ public static class ThumbnailKindDetector
         if (string.Equals(extension, ".xml", StringComparison.OrdinalIgnoreCase))
         {
             return SupportedThumbnailKind.Xml;
+        }
+
+        if (string.Equals(extension, ".html", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(extension, ".htm", StringComparison.OrdinalIgnoreCase))
+        {
+            return SupportedThumbnailKind.Html;
         }
 
         return DetectFromFileContent(filePath);
@@ -53,7 +60,7 @@ public static class ThumbnailKindDetector
             return SupportedThumbnailKind.Pdf;
         }
 
-        // Check for XML opening '<' after optional BOM/whitespace (UTF-8 or UTF-16)
+        // Check for HTML or XML opening '<' after optional BOM/whitespace (UTF-8 or UTF-16)
         string textPrefix;
         if (bytesRead >= 2 && buffer[0] == 0xFF && buffer[1] == 0xFE)
         {
@@ -70,6 +77,12 @@ public static class ThumbnailKindDetector
         }
 
         var trimmed = textPrefix.TrimStart();
+        if (trimmed.StartsWith("<!doctype html", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("<html", StringComparison.OrdinalIgnoreCase))
+        {
+            return SupportedThumbnailKind.Html;
+        }
+
         if (trimmed.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase)
             || trimmed.StartsWith('<'))
         {

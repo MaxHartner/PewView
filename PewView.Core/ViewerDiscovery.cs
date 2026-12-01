@@ -6,6 +6,7 @@ public interface IViewerDiscovery
 {
     IReadOnlyList<ViewerCandidate> FindInstalledViewers();
     IReadOnlyList<ViewerCandidate> FindInstalledXmlViewers();
+    IReadOnlyList<ViewerCandidate> FindInstalledHtmlViewers();
 }
 
 public sealed class WindowsViewerDiscovery : IViewerDiscovery
@@ -18,7 +19,7 @@ public sealed class WindowsViewerDiscovery : IViewerDiscovery
         ("Mozilla Firefox", @"Mozilla Firefox\firefox.exe")
     ];
 
-    private static readonly (string Name, string RelativePath)[] KnownXmlEditors =
+    private static readonly (string Name, string RelativePath)[] KnownCodeEditors =
     [
         ("Visual Studio Code", @"Programs\Microsoft VS Code\Code.exe"),
         ("Visual Studio Code", @"Microsoft VS Code\Code.exe"),
@@ -28,24 +29,32 @@ public sealed class WindowsViewerDiscovery : IViewerDiscovery
     public IReadOnlyList<ViewerCandidate> FindInstalledViewers() =>
         ProbeKnownPaths(KnownBrowsers, GetStandardApplicationRoots());
 
-    public IReadOnlyList<ViewerCandidate> FindInstalledXmlViewers()
+    public IReadOnlyList<ViewerCandidate> FindInstalledXmlViewers() =>
+        CombineUnique(
+            ProbeKnownPaths(KnownCodeEditors, GetStandardApplicationRoots()),
+            GetNotepadCandidate(),
+            FindInstalledViewers());
+
+    public IReadOnlyList<ViewerCandidate> FindInstalledHtmlViewers() =>
+        CombineUnique(
+            FindInstalledViewers(),
+            ProbeKnownPaths(KnownCodeEditors, GetStandardApplicationRoots()),
+            GetNotepadCandidate());
+
+    private static IEnumerable<ViewerCandidate> GetNotepadCandidate()
     {
-        var results = new List<ViewerCandidate>();
-        results.AddRange(ProbeKnownPaths(KnownXmlEditors, GetStandardApplicationRoots()));
-
         var notepadPath = Path.Combine(Environment.SystemDirectory, "notepad.exe");
-        if (File.Exists(notepadPath))
-        {
-            results.Add(new ViewerCandidate("Notepad", notepadPath));
-        }
+        return File.Exists(notepadPath)
+            ? [new ViewerCandidate("Notepad", notepadPath)]
+            : [];
+    }
 
-        results.AddRange(FindInstalledViewers());
-
-        return results
+    private static ViewerCandidate[] CombineUnique(params IEnumerable<ViewerCandidate>[] groups) =>
+        groups
+            .SelectMany(group => group)
             .GroupBy(candidate => candidate.ExecutablePath, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.First())
             .ToArray();
-    }
 
     private static string[] GetStandardApplicationRoots() =>
     [
