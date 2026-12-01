@@ -25,6 +25,8 @@ static const CLSID CLSID_PewViewContextMenu =
 { 0xc7c68c10, 0x7d4d, 0x4df2, { 0x9e, 0x6b, 0x6a, 0xb2, 0xa0, 0xdc, 0x7a, 0x03 } };
 static const CLSID CLSID_PewViewInfoTip =
 { 0xc7c68c10, 0x7d4d, 0x4df2, { 0x9e, 0x6b, 0x6a, 0xb2, 0xa0, 0xdc, 0x7a, 0x04 } };
+static const CLSID CLSID_PewViewExplorerCommand =
+{ 0xc7c68c10, 0x7d4d, 0x4df2, { 0x9e, 0x6b, 0x6a, 0xb2, 0xa0, 0xdc, 0x7a, 0x05 } };
 static const IID IID_PewViewUnknown =
 { 0x00000000, 0x0000, 0x0000, { 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
 static const IID IID_PewViewClassFactory =
@@ -115,7 +117,8 @@ static bool WriteExact(HANDLE handle, const void* buffer, DWORD totalBytes) {
     return true;
 }
 
-static bool ReadRawBitmapFrame(HANDLE pipe, HBITMAP* bitmapOut) {
+static bool ReadRawBitmapFrame(HANDLE pipe, HBITMAP* bitmapOut, bool* serverReturnedErrorOut = nullptr) {
+    if (serverReturnedErrorOut) *serverReturnedErrorOut = false;
     *bitmapOut = nullptr;
     int32_t header[3]{};
     if (!ReadExact(pipe, header, sizeof(header))) {
@@ -125,6 +128,10 @@ static bool ReadRawBitmapFrame(HANDLE pipe, HBITMAP* bitmapOut) {
     int32_t status = header[0];
     int32_t width = header[1];
     int32_t height = header[2];
+    if (status < 0) {
+        if (serverReturnedErrorOut) *serverReturnedErrorOut = true;
+        return false;
+    }
     if (status != 0 || width <= 0 || width > 1024 || height <= 0 || height > 1024) {
         return false;
     }
@@ -168,7 +175,7 @@ static HANDLE TryConnectOrStartServer(const std::wstring& pipeName) {
 
     DWORD err = GetLastError();
     if (err == ERROR_PIPE_BUSY) {
-        if (WaitNamedPipeW(pipeName.c_str(), 2000)) {
+        if (WaitNamedPipeW(pipeName.c_str(), 800)) {
             return CreateFileW(pipeName.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
         }
         return INVALID_HANDLE_VALUE;
@@ -220,7 +227,7 @@ static HANDLE TryConnectOrStartServer(const std::wstring& pipeName) {
         return INVALID_HANDLE_VALUE;
     }
 
-    for (int attempt = 0; attempt < 150; ++attempt) {
+    for (int attempt = 0; attempt < 80; ++attempt) {
         pipe = CreateFileW(pipeName.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
         if (pipe != INVALID_HANDLE_VALUE) {
             return pipe;
@@ -228,7 +235,7 @@ static HANDLE TryConnectOrStartServer(const std::wstring& pipeName) {
 
         DWORD cerr = GetLastError();
         if (cerr == ERROR_PIPE_BUSY) {
-            if (WaitNamedPipeW(pipeName.c_str(), 500)) {
+            if (WaitNamedPipeW(pipeName.c_str(), 400)) {
                 pipe = CreateFileW(pipeName.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
                 if (pipe != INVALID_HANDLE_VALUE) return pipe;
             }
@@ -242,7 +249,8 @@ static HANDLE TryConnectOrStartServer(const std::wstring& pipeName) {
     return INVALID_HANDLE_VALUE;
 }
 
-static bool TryRenderViaPipe(const std::wstring& filePath, UINT cx, HBITMAP* bitmapOut) {
+static bool TryRenderViaPipe(const std::wstring& filePath, UINT cx, HBITMAP* bitmapOut, bool* serverReturnedErrorOut = nullptr) {
+    if (serverReturnedErrorOut) *serverReturnedErrorOut = false;
     wchar_t disabled[8]{};
     if (GetEnvironmentVariableW(L"PEWVIEW_DISABLE_PIPE", disabled, ARRAYSIZE(disabled)) > 0 && disabled[0] == L'1') {
         return false;
@@ -263,7 +271,7 @@ static bool TryRenderViaPipe(const std::wstring& filePath, UINT cx, HBITMAP* bit
     int32_t reqHeader[2] = { static_cast<int32_t>(cx), static_cast<int32_t>(utf8Path.size()) };
     bool ok = WriteExact(pipe, reqHeader, sizeof(reqHeader))
         && WriteExact(pipe, utf8Path.data(), static_cast<DWORD>(utf8Path.size()))
-        && ReadRawBitmapFrame(pipe, bitmapOut);
+        && ReadRawBitmapFrame(pipe, bitmapOut, serverReturnedErrorOut);
 
     CloseHandle(pipe);
     return ok;
@@ -305,7 +313,7 @@ static HRESULT RenderViaRawProcess(const std::wstring& filePath, UINT cx, HBITMA
     bool frameOk = ReadRawBitmapFrame(readPipe, bitmapOut);
     CloseHandle(readPipe);
 
-    WaitForSingleObject(process.hProcess, 15000);
+    WaitForSingleObject(process.hProcess, 5000);
     DWORD exitCode = 1;
     GetExitCodeProcess(process.hProcess, &exitCode);
     CloseHandle(process.hThread);
@@ -439,7 +447,8 @@ public:
                 }
             }
         } else if (kind == PewFileKind::Json || kind == PewFileKind::Yaml || kind == PewFileKind::Toml
-                   || kind == PewFileKind::Markdown || kind == PewFileKind::Css || kind == PewFileKind::JavaScript) {
+                   || kind == PewFileKind::Markdown || kind == PewFileKind::Css || kind == PewFileKind::JavaScript
+                   || kind == PewFileKind::Sql) {
             if (!settings.enableCodeThumbnails) return E_FAIL;
             *bitmap = RenderGenericCodeThumbnailNative(file_, kind, static_cast<int>(cx));
             if (*bitmap) {
@@ -477,9 +486,13 @@ public:
             }
         }
 
-        if (TryRenderViaPipe(file_, cx, bitmap)) {
+        bool serverErr = false;
+        if (TryRenderViaPipe(file_, cx, bitmap, &serverErr)) {
             LogMessage(L"GetThumbnail succeeded via pipe", false);
             return S_OK;
+        }
+        if (serverErr) {
+            return E_FAIL;
         }
 
         HRESULT hr = RenderViaRawProcess(file_, cx, bitmap);
@@ -493,19 +506,45 @@ public:
 class ContextMenuProvider final : public IShellExtInit, public IContextMenu {
     long refs_ = 1;
     std::vector<std::wstring> files_;
-    std::vector<std::wstring> viewers_;
+    std::vector<std::wstring> altViewers_;
+    std::vector<HBITMAP> menuBitmaps_;
 
     static std::wstring ExeDisplayName(const std::wstring& exePath) {
-        const wchar_t* name = PathFindFileNameW(exePath.c_str());
-        std::wstring s = name ? name : exePath;
-        auto dot = s.rfind(L'.');
-        if (dot != std::wstring::npos) s = s.substr(0, dot);
-        return s;
+        return FriendlyExeDisplayName(exePath);
+    }
+
+    HBITMAP CreateSmallIconBitmap(const std::wstring& exePath) {
+        if (exePath.empty()) return nullptr;
+        SHFILEINFOW sfi{};
+        if (!SHGetFileInfoW(exePath.c_str(), 0, &sfi, sizeof(sfi), SHGFI_ICON | SHGFI_SMALLICON) || !sfi.hIcon) {
+            return nullptr;
+        }
+        int cx = (std::max)(16, GetSystemMetrics(SM_CXSMICON));
+        int cy = (std::max)(16, GetSystemMetrics(SM_CYSMICON));
+        EnsureGdiplusInitialized();
+        void* bits = nullptr;
+        HBITMAP dib = CreateTopDownDib(cx, cy, &bits);
+        if (dib && bits) {
+            Gdiplus::Bitmap canvas(cx, cy, cx * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(bits));
+            Gdiplus::Graphics g(&canvas);
+            g.Clear(Gdiplus::Color(0, 0, 0, 0));
+            g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+            Gdiplus::Bitmap iconBmp(sfi.hIcon);
+            g.DrawImage(&iconBmp, 0, 0, cx, cy);
+            menuBitmaps_.push_back(dib);
+        }
+        DestroyIcon(sfi.hIcon);
+        return dib;
     }
 
 public:
     ContextMenuProvider() { InterlockedIncrement(&g_objects); }
-    ~ContextMenuProvider() { InterlockedDecrement(&g_objects); }
+    ~ContextMenuProvider() {
+        for (HBITMAP b : menuBitmaps_) {
+            if (b) DeleteObject(b);
+        }
+        InterlockedDecrement(&g_objects);
+    }
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** object) override {
         if (!object) return E_POINTER;
@@ -528,7 +567,7 @@ public:
 
     HRESULT STDMETHODCALLTYPE Initialize(PCIDLIST_ABSOLUTE, IDataObject* dataObject, HKEY) override {
         files_.clear();
-        viewers_.clear();
+        altViewers_.clear();
         if (!dataObject) return E_INVALIDARG;
 
         FORMATETC fmt{ CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
@@ -556,25 +595,34 @@ public:
         }
 
         PewSettings settings = LoadPewSettingsCached();
-        viewers_ = ResolveAllViewers(settings, files_[0]);
-        // Only show when 2+ apps are assigned to this file type
-        if (viewers_.size() < 2) {
+        auto allViewers = ResolveAllViewers(settings, files_[0]);
+        // Only show when 2+ apps are assigned (index 0 handles double-click; rest appear on hover)
+        if (allViewers.size() < 2) {
             return MAKE_HRESULT(SEVERITY_SUCCESS, 0, 0);
         }
 
+        altViewers_.assign(allViewers.begin() + 1, allViewers.end());
         HMENU sub = CreatePopupMenu();
         if (!sub) return MAKE_HRESULT(SEVERITY_SUCCESS, 0, 0);
 
         UINT added = 0;
-        for (size_t i = 0; i < viewers_.size() && (idCmdFirst + added) <= idCmdLast; ++i) {
-            std::wstring label = ExeDisplayName(viewers_[i]);
-            if (i == 0) label += L" (Default)";
-            InsertMenuW(sub, static_cast<UINT>(i), MF_BYPOSITION | MF_STRING, idCmdFirst + added, label.c_str());
+        for (size_t i = 0; i < altViewers_.size() && (idCmdFirst + added) <= idCmdLast; ++i) {
+            std::wstring label = ExeDisplayName(altViewers_[i]);
+            MENUITEMINFOW subMii{ sizeof(subMii) };
+            subMii.fMask = MIIM_STRING | MIIM_ID;
+            subMii.wID = idCmdFirst + added;
+            subMii.dwTypeData = const_cast<wchar_t*>(label.c_str());
+            if (HBITMAP icon = CreateSmallIconBitmap(altViewers_[i])) {
+                subMii.fMask |= MIIM_BITMAP;
+                subMii.hbmpItem = icon;
+            }
+            InsertMenuItemW(sub, added, TRUE, &subMii);
             ++added;
         }
 
-        if (added == 0) {
+        if (added == 0 || (idCmdFirst + added) > idCmdLast) {
             DestroyMenu(sub);
+            altViewers_.clear();
             return MAKE_HRESULT(SEVERITY_SUCCESS, 0, 0);
         }
 
@@ -587,17 +635,21 @@ public:
         mii.wID = idCmdFirst + added;
         mii.hSubMenu = sub;
         mii.dwTypeData = const_cast<wchar_t*>(menuTitle.c_str());
+        if (HBITMAP rootIcon = CreateSmallIconBitmap(ModuleDirectory() + L"\\PewView.Launcher.exe")) {
+            mii.fMask |= MIIM_BITMAP;
+            mii.hbmpItem = rootIcon;
+        }
         InsertMenuItemW(hmenu, indexMenu, TRUE, &mii);
 
         return MAKE_HRESULT(SEVERITY_SUCCESS, 0, added + 1);
     }
 
     HRESULT STDMETHODCALLTYPE InvokeCommand(CMINVOKECOMMANDINFO* info) override {
-        if (!info || HIWORD(info->lpVerb) != 0) return E_INVALIDARG;
+        if (!info || !IS_INTRESOURCE(info->lpVerb)) return E_INVALIDARG;
         UINT idx = LOWORD(info->lpVerb);
-        if (idx >= viewers_.size() || files_.empty()) return E_INVALIDARG;
+        if (idx >= altViewers_.size() || files_.empty()) return E_INVALIDARG;
 
-        std::wstring cmd = L"\"" + viewers_[idx] + L"\"";
+        std::wstring cmd = L"\"" + altViewers_[idx] + L"\"";
         for (const auto& f : files_) {
             cmd += L" \"" + f + L"\"";
         }
@@ -615,8 +667,8 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE GetCommandString(UINT_PTR idCmd, UINT uType, UINT*, CHAR* pszName, UINT cchMax) override {
-        if (uType == GCS_HELPTEXTW && pszName && cchMax > 0 && idCmd < viewers_.size()) {
-            std::wstring help = L"Open with " + ExeDisplayName(viewers_[idCmd]);
+        if (uType == GCS_HELPTEXTW && pszName && cchMax > 0 && idCmd < altViewers_.size()) {
+            std::wstring help = L"Open with " + ExeDisplayName(altViewers_[idCmd]);
             wcsncpy_s(reinterpret_cast<wchar_t*>(pszName), cchMax, help.c_str(), _TRUNCATE);
             return S_OK;
         }
@@ -678,7 +730,10 @@ public:
         std::wstring tip;
         PewFileKind kind = DetectFileKind(file_);
         if (kind == PewFileKind::Pdf) {
-            int pages = GetPdfPageCountNative(g_module, file_);
+            WIN32_FILE_ATTRIBUTE_DATA attr{};
+            bool parseOk = GetFileAttributesExW(file_.c_str(), GetFileExInfoStandard, &attr)
+                && attr.nFileSizeHigh == 0 && attr.nFileSizeLow <= 50u * 1024u * 1024u;
+            int pages = parseOk ? GetPdfPageCountNative(g_module, file_) : 0;
             tip = pages > 0
                 ? (L"PDF Document \u2022 " + std::to_wstring(pages) + (pages == 1 ? L" page" : L" pages"))
                 : L"PDF Document";
@@ -704,7 +759,7 @@ public:
             if (lines > 0) {
                 tip = ext + L" \u2022 " + std::to_wstring(lines) + L" lines";
             } else if (truncated) {
-                tip = ext + L" (>10 MB)";
+                tip = ext + L" (>1 MB)";
             } else {
                 tip = ext;
             }
@@ -720,7 +775,261 @@ public:
     }
 };
 
-enum class PewClassKind { Thumbnail, ContextMenu, InfoTip };
+static PWSTR AllocCoTaskStr(const std::wstring& s) {
+    size_t bytes = (s.size() + 1) * sizeof(wchar_t);
+    PWSTR p = static_cast<PWSTR>(CoTaskMemAlloc(bytes));
+    if (p) std::memcpy(p, s.c_str(), bytes);
+    return p;
+}
+
+static std::vector<std::wstring> ExtractPathsFromShellItemArray(IShellItemArray* psiItemArray) {
+    std::vector<std::wstring> files;
+    if (!psiItemArray) return files;
+    DWORD count = 0;
+    if (FAILED(psiItemArray->GetCount(&count)) || count == 0) return files;
+    for (DWORD i = 0; i < count && i < 64; ++i) {
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(psiItemArray->GetItemAt(i, &item)) && item) {
+            PWSTR path = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path) {
+                files.emplace_back(path);
+                CoTaskMemFree(path);
+            }
+            item->Release();
+        }
+    }
+    return files;
+}
+
+class ExplorerCommandSubItem final : public IExplorerCommand {
+    long refs_ = 1;
+    std::wstring exePath_;
+    std::wstring label_;
+    bool isDefault_ = false;
+public:
+    ExplorerCommandSubItem(std::wstring exePath, std::wstring label, bool isDefault)
+        : exePath_(std::move(exePath)), label_(std::move(label)), isDefault_(isDefault) {
+        InterlockedIncrement(&g_objects);
+    }
+    ~ExplorerCommandSubItem() { InterlockedDecrement(&g_objects); }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** obj) override {
+        static const IID kIidExplorerCmd = { 0xa08ce4d0, 0xfa25, 0x44ab, { 0xb5, 0x7c, 0xc7, 0xb1, 0xc3, 0x23, 0xe0, 0xb9 } };
+        if (!obj) return E_POINTER;
+        *obj = nullptr;
+        if (iid == IID_PewViewUnknown || iid == kIidExplorerCmd) {
+            *obj = static_cast<IExplorerCommand*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return static_cast<ULONG>(InterlockedIncrement(&refs_)); }
+    ULONG STDMETHODCALLTYPE Release() override {
+        long r = InterlockedDecrement(&refs_);
+        if (!r) delete this;
+        return static_cast<ULONG>(r);
+    }
+
+    HRESULT STDMETHODCALLTYPE GetTitle(IShellItemArray*, LPWSTR* ppszName) override {
+        if (!ppszName) return E_POINTER;
+        *ppszName = AllocCoTaskStr(isDefault_ ? (label_ + L" (Default)") : label_);
+        return *ppszName ? S_OK : E_OUTOFMEMORY;
+    }
+    HRESULT STDMETHODCALLTYPE GetIcon(IShellItemArray*, LPWSTR* ppszIcon) override {
+        if (!ppszIcon) return E_POINTER;
+        *ppszIcon = AllocCoTaskStr(exePath_ + L",0");
+        return *ppszIcon ? S_OK : E_OUTOFMEMORY;
+    }
+    HRESULT STDMETHODCALLTYPE GetToolTip(IShellItemArray*, LPWSTR* ppszInfotip) override {
+        if (ppszInfotip) *ppszInfotip = nullptr;
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE GetCanonicalName(GUID* pguidCommandName) override {
+        if (pguidCommandName) *pguidCommandName = CLSID_PewViewExplorerCommand;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetState(IShellItemArray*, BOOL, EXPCMDSTATE* pCmdState) override {
+        if (!pCmdState) return E_POINTER;
+        *pCmdState = ECS_ENABLED;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Invoke(IShellItemArray* psiItemArray, IBindCtx*) override {
+        auto files = ExtractPathsFromShellItemArray(psiItemArray);
+        if (files.empty()) return E_FAIL;
+        std::wstring cmd = L"\"" + exePath_ + L"\"";
+        for (const auto& f : files) cmd += L" \"" + f + L"\"";
+        std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
+        cmdBuf.push_back(L'\0');
+        STARTUPINFOW si{ sizeof(si) };
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            return S_OK;
+        }
+        return E_FAIL;
+    }
+    HRESULT STDMETHODCALLTYPE GetFlags(EXPCMDFLAGS* pFlags) override {
+        if (!pFlags) return E_POINTER;
+        *pFlags = ECF_DEFAULT;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE EnumSubCommands(IEnumExplorerCommand** ppEnum) override {
+        if (ppEnum) *ppEnum = nullptr;
+        return E_NOTIMPL;
+    }
+};
+
+class ExplorerCommandEnumerator final : public IEnumExplorerCommand {
+    long refs_ = 1;
+    std::vector<IExplorerCommand*> items_;
+    size_t idx_ = 0;
+public:
+    explicit ExplorerCommandEnumerator(std::vector<IExplorerCommand*> items) : items_(std::move(items)) {
+        InterlockedIncrement(&g_objects);
+    }
+    ~ExplorerCommandEnumerator() {
+        for (auto* it : items_) it->Release();
+        InterlockedDecrement(&g_objects);
+    }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** obj) override {
+        static const IID kIidEnumCmd = { 0xa88826f8, 0x186f, 0x4987, { 0xa1, 0x2a, 0x33, 0xa7, 0x9e, 0xf2, 0xbb, 0x3b } };
+        if (!obj) return E_POINTER;
+        *obj = nullptr;
+        if (iid == IID_PewViewUnknown || iid == kIidEnumCmd) {
+            *obj = static_cast<IEnumExplorerCommand*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return static_cast<ULONG>(InterlockedIncrement(&refs_)); }
+    ULONG STDMETHODCALLTYPE Release() override {
+        long r = InterlockedDecrement(&refs_);
+        if (!r) delete this;
+        return static_cast<ULONG>(r);
+    }
+
+    HRESULT STDMETHODCALLTYPE Next(ULONG celt, IExplorerCommand** pUICommand, ULONG* pceltFetched) override {
+        ULONG fetched = 0;
+        while (fetched < celt && idx_ < items_.size()) {
+            pUICommand[fetched] = items_[idx_];
+            pUICommand[fetched]->AddRef();
+            ++fetched;
+            ++idx_;
+        }
+        if (pceltFetched) *pceltFetched = fetched;
+        return (fetched == celt) ? S_OK : S_FALSE;
+    }
+    HRESULT STDMETHODCALLTYPE Skip(ULONG celt) override {
+        idx_ = (std::min)(items_.size(), idx_ + static_cast<size_t>(celt));
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Reset() override { idx_ = 0; return S_OK; }
+    HRESULT STDMETHODCALLTYPE Clone(IEnumExplorerCommand** ppenum) override {
+        if (!ppenum) return E_POINTER;
+        for (auto* it : items_) it->AddRef();
+        auto* c = new ExplorerCommandEnumerator(items_);
+        c->idx_ = idx_;
+        *ppenum = c;
+        return S_OK;
+    }
+};
+
+class ExplorerCommandRoot final : public IExplorerCommand {
+    long refs_ = 1;
+    std::vector<std::wstring> lastViewers_;
+
+    static std::wstring FriendlyName(const std::wstring& exePath) {
+        const wchar_t* n = PathFindFileNameW(exePath.c_str());
+        std::wstring s = n ? n : exePath;
+        auto dot = s.rfind(L'.');
+        if (dot != std::wstring::npos) s = s.substr(0, dot);
+        return s;
+    }
+
+public:
+    ExplorerCommandRoot() { InterlockedIncrement(&g_objects); }
+    ~ExplorerCommandRoot() { InterlockedDecrement(&g_objects); }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** obj) override {
+        static const IID kIidExplorerCmd = { 0xa08ce4d0, 0xfa25, 0x44ab, { 0xb5, 0x7c, 0xc7, 0xb1, 0xc3, 0x23, 0xe0, 0xb9 } };
+        if (!obj) return E_POINTER;
+        *obj = nullptr;
+        if (iid == IID_PewViewUnknown || iid == kIidExplorerCmd) {
+            *obj = static_cast<IExplorerCommand*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return static_cast<ULONG>(InterlockedIncrement(&refs_)); }
+    ULONG STDMETHODCALLTYPE Release() override {
+        long r = InterlockedDecrement(&refs_);
+        if (!r) delete this;
+        return static_cast<ULONG>(r);
+    }
+
+    HRESULT STDMETHODCALLTYPE GetTitle(IShellItemArray* psiItemArray, LPWSTR* ppszName) override {
+        if (!ppszName) return E_POINTER;
+        DWORD count = 0;
+        if (psiItemArray) psiItemArray->GetCount(&count);
+        std::wstring title = (count > 1)
+            ? (L"Open " + std::to_wstring(count) + L" files with PewView")
+            : L"Open with PewView";
+        *ppszName = AllocCoTaskStr(title);
+        return *ppszName ? S_OK : E_OUTOFMEMORY;
+    }
+    HRESULT STDMETHODCALLTYPE GetIcon(IShellItemArray*, LPWSTR* ppszIcon) override {
+        if (!ppszIcon) return E_POINTER;
+        std::wstring icon = ModuleDirectory() + L"\\PewView.Launcher.exe,0";
+        *ppszIcon = AllocCoTaskStr(icon);
+        return *ppszIcon ? S_OK : E_OUTOFMEMORY;
+    }
+    HRESULT STDMETHODCALLTYPE GetToolTip(IShellItemArray*, LPWSTR* ppszInfotip) override {
+        if (ppszInfotip) *ppszInfotip = nullptr;
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE GetCanonicalName(GUID* pguidCommandName) override {
+        if (pguidCommandName) *pguidCommandName = CLSID_PewViewExplorerCommand;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetState(IShellItemArray* psiItemArray, BOOL, EXPCMDSTATE* pCmdState) override {
+        if (!pCmdState) return E_POINTER;
+        auto files = ExtractPathsFromShellItemArray(psiItemArray);
+        if (files.empty()) {
+            *pCmdState = ECS_HIDDEN;
+            return S_OK;
+        }
+        PewSettings settings = LoadPewSettingsCached();
+        lastViewers_ = ResolveAllViewers(settings, files[0]);
+        *pCmdState = (lastViewers_.size() >= 2) ? ECS_ENABLED : ECS_HIDDEN;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Invoke(IShellItemArray*, IBindCtx*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetFlags(EXPCMDFLAGS* pFlags) override {
+        if (!pFlags) return E_POINTER;
+        *pFlags = ECF_HASSUBCOMMANDS;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE EnumSubCommands(IEnumExplorerCommand** ppEnum) override {
+        if (!ppEnum) return E_POINTER;
+        if (lastViewers_.size() < 2) {
+            *ppEnum = nullptr;
+            return E_FAIL;
+        }
+        std::vector<IExplorerCommand*> items;
+        for (size_t i = 1; i < lastViewers_.size(); ++i) {
+            items.push_back(new ExplorerCommandSubItem(lastViewers_[i], FriendlyExeDisplayName(lastViewers_[i]), false));
+        }
+        *ppEnum = new ExplorerCommandEnumerator(std::move(items));
+        return S_OK;
+    }
+};
+
+enum class PewClassKind { Thumbnail, ContextMenu, InfoTip, ExplorerCommand };
 
 class ClassFactory final : public IClassFactory {
     long refs_ = 1;
@@ -755,6 +1064,12 @@ public:
             obj->Release();
             return hr;
         }
+        if (kind_ == PewClassKind::ExplorerCommand) {
+            auto* obj = new ExplorerCommandRoot();
+            HRESULT hr = obj->QueryInterface(iid, object);
+            obj->Release();
+            return hr;
+        }
         auto provider = new ThumbnailProvider();
         HRESULT result = provider->QueryInterface(iid, object);
         provider->Release();
@@ -772,6 +1087,7 @@ extern "C" HRESULT __declspec(dllexport) WINAPI DllGetClassObject(REFCLSID clsid
     if (clsid == CLSID_PewViewThumbnail) kind = PewClassKind::Thumbnail;
     else if (clsid == CLSID_PewViewContextMenu) kind = PewClassKind::ContextMenu;
     else if (clsid == CLSID_PewViewInfoTip) kind = PewClassKind::InfoTip;
+    else if (clsid == CLSID_PewViewExplorerCommand) kind = PewClassKind::ExplorerCommand;
     else return CLASS_E_CLASSNOTAVAILABLE;
 
     auto factory = new ClassFactory(kind);

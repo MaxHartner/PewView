@@ -41,14 +41,29 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     std::wstring target;
     const wchar_t* missingLabel = L"PDF";
 
+    auto firstNonEmpty = [](std::initializer_list<std::wstring> list) -> std::wstring {
+        for (const auto& s : list) {
+            if (!s.empty() && !IsPewViewExecutable(s) && FileExists(s)) return s;
+        }
+        return {};
+    };
+
+    auto universalBrowser = [&]() {
+        return FindFirstExistingPath({
+            L"Microsoft\\Edge\\Application\\msedge.exe",
+            L"Google\\Chrome\\Application\\chrome.exe",
+            L"Mozilla Firefox\\firefox.exe",
+            L"BraveSoftware\\Brave-Browser\\Application\\brave.exe"
+        });
+    };
+
     switch (kind) {
         case PewFileKind::Xml:
-            target = !settings.xmlViewer.empty() ? settings.xmlViewer : SystemAppPath(L"notepad.exe");
+            target = firstNonEmpty({ settings.xmlViewer, ReadDetectedDefaultViewer(L"Xml"), SystemAppPath(L"notepad.exe") });
             missingLabel = L"XML";
             break;
         case PewFileKind::Html:
-            target = !settings.htmlViewer.empty() ? settings.htmlViewer
-                : (!settings.pdfViewer.empty() ? settings.pdfViewer : SystemAppPath(L"notepad.exe"));
+            target = firstNonEmpty({ settings.htmlViewer, ReadDetectedDefaultViewer(L"Html"), settings.pdfViewer, universalBrowser(), SystemAppPath(L"notepad.exe") });
             missingLabel = L"HTML";
             break;
         case PewFileKind::Json:
@@ -57,24 +72,29 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         case PewFileKind::Markdown:
         case PewFileKind::Css:
         case PewFileKind::JavaScript:
-            target = !settings.codeViewer.empty() ? settings.codeViewer
-                : (!settings.xmlViewer.empty() ? settings.xmlViewer : SystemAppPath(L"notepad.exe"));
+        case PewFileKind::Sql:
+            target = firstNonEmpty({ settings.codeViewer, ReadDetectedDefaultViewer(L"Code"), settings.xmlViewer, SystemAppPath(L"notepad.exe") });
             missingLabel = L"code";
             break;
         case PewFileKind::ImageFast:
-        case PewFileKind::ImageMagick:
-            target = ResolveImageViewer(settings, filePath);
-            if (target.empty()) target = SystemAppPath(L"mspaint.exe");
+        case PewFileKind::ImageMagick: {
+            std::wstring ext = GetFileExtensionLower(filePath);
+            const wchar_t* detKey = L"Image";
+            if (ext == L".svg" || ext == L".svgz") detKey = L"Vector";
+            else if (ext == L".webp" || ext == L".gif") detKey = L"Web";
+            else if (ext == L".jxl" || ext == L".avif" || ext == L".heic" || ext == L".heif" || ext == L".exr" || ext == L".hdr" || ext == L".dds") detKey = L"Modern";
+            target = firstNonEmpty({ ResolveImageViewer(settings, filePath), ReadDetectedDefaultViewer(detKey), settings.imageViewer, ReadDetectedDefaultViewer(L"Image"), SystemAppPath(L"mspaint.exe") });
             missingLabel = L"image";
             break;
+        }
         default:
-            target = settings.pdfViewer;
+            target = firstNonEmpty({ settings.pdfViewer, ReadDetectedDefaultViewer(L"Pdf"), universalBrowser() });
             missingLabel = L"PDF";
             break;
     }
 
-    if (target.empty()) {
-        std::wstring msg = std::wstring(L"No ") + missingLabel + L" viewer has been configured in PewView Settings.";
+    if (target.empty() || IsPewViewExecutable(target)) {
+        std::wstring msg = std::wstring(L"No non-PewView ") + missingLabel + L" viewer is configured in PewView Settings.";
         MessageBoxW(nullptr, msg.c_str(), L"PewView", MB_OK | MB_ICONERROR);
         return 1;
     }

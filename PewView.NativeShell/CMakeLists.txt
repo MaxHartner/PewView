@@ -29,3 +29,20 @@ add_executable(PewView.NativeProbe PewView.NativeProbe.cpp)
 target_compile_definitions(PewView.NativeProbe PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN)
 target_link_libraries(PewView.NativeProbe PRIVATE ole32 gdi32 shell32)
 target_link_options(PewView.NativeProbe PRIVATE -static -static-libgcc -static-libstdc++)
+
+set(VIPS_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/vips/vips-dev-8.19")
+set(WV2_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/webview2")
+add_executable(PewView.Diagnostics PewView.Diagnostics.cpp)
+set_property(TARGET PewView.Diagnostics PROPERTY LINK_FLAGS "-Wl,--subsystem,windows -municode")
+target_compile_definitions(PewView.Diagnostics PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN)
+target_include_directories(PewView.Diagnostics PRIVATE
+    "${VIPS_ROOT}/include"
+    "${VIPS_ROOT}/include/glib-2.0"
+    "${VIPS_ROOT}/lib/glib-2.0/include"
+    "${WV2_ROOT}")
+target_link_libraries(PewView.Diagnostics PRIVATE
+    shlwapi ole32 oleaut32 uuid gdi32 user32 gdiplus windowscodecs shell32
+    "${VIPS_ROOT}/bin/libvips-42.dll"
+    "${VIPS_ROOT}/bin/libgobject-2.0-0.dll"
+    "${VIPS_ROOT}/bin/libglib-2.0-0.dll")
+target_link_options(PewView.Diagnostics PRIVATE -static -static-libgcc -static-libstdc++)

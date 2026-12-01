@@ -1,6 +1,0 @@
-<Solution>
-  <Project Path="PewView.Core/PewView.Core.csproj" />
-  <Project Path="PewView.Core.Tests/PewView.Core.Tests.csproj" />
-  <Project Path="PewView.Diagnostics/PewView.Diagnostics.csproj" />
-  <Project Path="PewView.Settings/PewView.Settings.csproj" />
-</Solution>

@@ -7,6 +7,8 @@ obj/
 
 # CMake / native build artifacts
 PewView.NativeShell/build/
+PewView.Settings.Native/build/
+third_party/
 
 # Release staging and binaries
 release/

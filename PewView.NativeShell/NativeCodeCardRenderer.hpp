@@ -188,6 +188,21 @@ inline const CodeCardTheme& GetJsTheme() {
     return theme;
 }
 
+inline const CodeCardTheme& GetSqlTheme() {
+    static const CodeCardTheme theme{
+        L"SQL", L"DB",
+        Gdiplus::Color(255, 20, 36, 52), Gdiplus::Color(255, 12, 22, 34),
+        Gdiplus::Color(255, 34, 126, 158), Gdiplus::Color(255, 24, 48, 68),
+        Gdiplus::Color(255, 8, 145, 178), Gdiplus::Color(255, 6, 182, 212),
+        Gdiplus::Color(255, 148, 163, 184), Gdiplus::Color(255, 148, 163, 184),
+        Gdiplus::Color(255, 34, 211, 238), Gdiplus::Color(255, 34, 211, 238),
+        Gdiplus::Color(255, 240, 249, 255),
+        { Gdiplus::Color(255, 34, 211, 238), Gdiplus::Color(255, 96, 165, 250),
+          Gdiplus::Color(255, 52, 211, 153), Gdiplus::Color(255, 251, 191, 36) }
+    };
+    return theme;
+}
+
 inline std::wstring ReadTextSampleFromFile(const std::wstring& path, bool* isTooLargeOut = nullptr, size_t maxBytes = 256 * 1024) {
     if (isTooLargeOut) *isTooLargeOut = false;
     HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -802,6 +817,7 @@ inline HBITMAP RenderGenericCodeThumbnailNative(const std::wstring& filePath, Pe
     case PewFileKind::Markdown: theme = &detail::GetMarkdownTheme(); break;
     case PewFileKind::Css: theme = &detail::GetCssTheme(); break;
     case PewFileKind::JavaScript: theme = &detail::GetJsTheme(); break;
+    case PewFileKind::Sql: theme = &detail::GetSqlTheme(); break;
     default: break;
     }
     return detail::RenderCodeCardNative(*theme, model, requestedSize);
@@ -817,7 +833,7 @@ inline int CountFileLinesFast(const std::wstring& path, bool* truncatedOut = nul
         CloseHandle(file);
         return 0;
     }
-    if (sizeLi.QuadPart > 10LL * 1024LL * 1024LL) {
+    if (sizeLi.QuadPart > 1LL * 1024LL * 1024LL) {
         CloseHandle(file);
         if (truncatedOut) *truncatedOut = true;
         return 0;

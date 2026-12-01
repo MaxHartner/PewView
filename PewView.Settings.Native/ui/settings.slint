@@ -1,0 +1,464 @@
+import { Button, CheckBox, ComboBox, LineEdit, ListView, ScrollView, VerticalBox, HorizontalBox } from "std-widgets.slint";
+
+export struct AppEntry {
+    name: string,
+    path: string,
+    icon: image,
+}
+
+export struct AssignedApp {
+    name: string,
+    path: string,
+    icon: image,
+    is_default: bool,
+}
+
+export struct OverrideItem {
+    ext: string,
+    name: string,
+    path: string,
+    icon: image,
+}
+
+component SectionCard inherits Rectangle {
+    in property <bool> dark-mode: false;
+    border-radius: 10px;
+    border-width: 1px;
+    background: root.dark-mode ? #1e293b : #ffffff;
+    border-color: root.dark-mode ? #334155 : #e2e8f0;
+}
+
+component CategoryCard inherits SectionCard {
+    in property <string> title: "";
+    in property <string> summary: "";
+    in property <string> category-key: "";
+    in property <[AssignedApp]> apps: [];
+    in property <bool> show-paths: false;
+    callback add-clicked(string);
+    callback make-default-clicked(string, int);
+    callback remove-clicked(string, int);
+
+    property <color> ink: root.dark-mode ? #f1f5f9 : #182230;
+    property <color> muted: root.dark-mode ? #94a3b8 : #64748b;
+
+    VerticalBox {
+        padding: 12px;
+        spacing: 8px;
+
+        HorizontalBox {
+            padding: 0px;
+            spacing: 10px;
+            VerticalBox {
+                padding: 0px;
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text { text: root.title; font-weight: 600; font-size: 13.5px; color: root.ink; }
+                Text { text: root.summary; font-size: 11.5px; color: root.muted; wrap: word-wrap; }
+            }
+            Button {
+                text: "+ Add app";
+                clicked => { root.add-clicked(root.category-key); }
+            }
+        }
+
+        if root.apps.length == 0 : Rectangle {
+            height: 32px;
+            border-radius: 6px;
+            background: root.dark-mode ? #0f172a : #f8fafc;
+            HorizontalBox {
+                padding-left: 10px; padding-right: 10px; padding-top: 0px; padding-bottom: 0px;
+                Text {
+                    text: "No apps assigned yet — click + Add app to choose a program.";
+                    font-size: 11.5px;
+                    color: root.muted;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        for app[idx] in root.apps : Rectangle {
+            border-radius: 8px;
+            background: root.dark-mode ? #0f172a : #f8fafc;
+            border-width: app.is_default ? 1px : 0px;
+            border-color: root.dark-mode ? #38bdf8 : #93c5fd;
+
+            HorizontalBox {
+                padding: 8px;
+                spacing: 10px;
+                Rectangle {
+                    width: 28px; height: 28px;
+                    border-radius: 6px;
+                    background: root.dark-mode ? #1e293b : #e2e8f0;
+                    Image { source: app.icon; width: 20px; height: 20px; image-fit: contain; }
+                }
+                VerticalBox {
+                    padding: 0px; spacing: 1px; horizontal-stretch: 1;
+                    Text { text: app.name; font-size: 12.5px; font-weight: 600; color: root.ink; vertical-alignment: center; }
+                    if root.show-paths : Text { text: app.path; font-size: 11px; color: root.muted; }
+                }
+                if app.is_default : Rectangle {
+                    border-radius: 6px;
+                    background: root.dark-mode ? #064e3b : #dcfce7;
+                    border-width: 1px;
+                    border-color: root.dark-mode ? #10b981 : #86efac;
+                    HorizontalBox {
+                        padding-left: 8px; padding-right: 8px; padding-top: 3px; padding-bottom: 3px;
+                        Text {
+                            text: "Default (Double-click)";
+                            font-size: 11px;
+                            font-weight: 600;
+                            color: root.dark-mode ? #6ee7b7 : #166534;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                if !app.is_default : Button {
+                    text: "Make default";
+                    clicked => { root.make-default-clicked(root.category-key, idx); }
+                }
+                Button {
+                    text: "Remove";
+                    clicked => { root.remove-clicked(root.category-key, idx); }
+                }
+            }
+        }
+    }
+}
+
+export component SettingsWindow inherits Window {
+    title: "PewView Settings";
+    preferred-width: 780px;
+    preferred-height: 620px;
+    min-width: 640px;
+    min-height: 480px;
+    background: root.dark-mode ? #0f172a : #f7f8fc;
+
+    in-out property <bool> dark-mode: false;
+    in-out property <int> active-tab: 0;
+    in-out property <bool> show-paths: false;
+
+    in-out property <string> health-title: "Checking Explorer integration...";
+    in-out property <string> health-detail: "";
+    in-out property <string> health-action-label: "";
+    in-out property <bool> show-health-action: false;
+
+    // Visual App Picker modal state
+    in-out property <bool> picker-open: false;
+    in-out property <string> picker-title: "Choose an application";
+    in-out property <string> picker-target-key: "";
+    in-out property <string> picker-filter: "";
+    in-out property <[AppEntry]> filtered-apps: [];
+
+    // Per-category assigned app lists (index 0 = Default double-click; 1+ = right-click hover submenu)
+    in-out property <[AssignedApp]> pdf-apps: [];
+    in-out property <string> pdf-summary: "Not set";
+    in-out property <[AssignedApp]> code-apps: [];
+    in-out property <string> code-summary: "Not set";
+    in-out property <[AssignedApp]> xml-apps: [];
+    in-out property <string> xml-summary: "Not set";
+    in-out property <[AssignedApp]> html-apps: [];
+    in-out property <string> html-summary: "Not set";
+    in-out property <[AssignedApp]> raster-apps: [];
+    in-out property <string> raster-summary: "Not set";
+    in-out property <[AssignedApp]> vector-apps: [];
+    in-out property <string> vector-summary: "Not set";
+    in-out property <[AssignedApp]> web-apps: [];
+    in-out property <string> web-summary: "Not set";
+    in-out property <[AssignedApp]> modern-apps: [];
+    in-out property <string> modern-summary: "Not set";
+
+    // Preview options
+    in-out property <int> pdf-badge-index: 0;
+    in-out property <int> html-mode-index: 0;
+    in-out property <bool> enable-pdf: true;
+    in-out property <bool> enable-xml: true;
+    in-out property <bool> enable-html: true;
+    in-out property <bool> enable-code: true;
+    in-out property <bool> enable-image: true;
+
+    // Per-extension overrides
+    in-out property <string> override-ext: ".jxl";
+    in-out property <[OverrideItem]> overrides: [];
+
+    // Live preview & update checker state
+    in-out property <image> preview-image;
+    in-out property <string> preview-status: "Click 'Test file...' to verify live COM thumbnail rendering & InfoTip.";
+    in-out property <string> preview-infotip: "";
+    in-out property <bool> update-checking: false;
+    in-out property <string> update-banner: "";
+    in-out property <bool> show-update-link: false;
+    in-out property <string> status-text: "PewView v2.0.0 — 100% Native C++17";
+
+    callback open-app-picker(string);
+    callback filter-picker(string);
+    callback select-app-from-picker(int);
+    callback browse-picker-exe();
+    callback make-default-app(string, int);
+    callback remove-assigned-app(string, int);
+    callback add-override-via-picker();
+    callback remove-override(int);
+    callback clear-overrides();
+    callback health-action();
+    callback test-preview();
+    callback set-default-apps();
+    callback reset-defaults();
+    callback save-settings();
+    callback refresh-thumbnails();
+    callback check-updates();
+    callback open-update-url();
+    callback uninstall-pewview();
+    callback about-pewview();
+
+    property <color> ink: root.dark-mode ? #f1f5f9 : #182230;
+    property <color> muted: root.dark-mode ? #94a3b8 : #64748b;
+
+    VerticalBox {
+        padding: 18px;
+        spacing: 12px;
+
+        // Top Bar
+        HorizontalBox {
+            spacing: 10px;
+            VerticalBox {
+                padding: 0px; spacing: 2px;
+                Text { text: "PewView"; font-size: 22px; font-weight: 700; color: root.ink; }
+                Text { text: "Explorer thumbnails, InfoTips, file icons & multi-app menu"; font-size: 12px; color: root.muted; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button { text: "Apps & Menu"; primary: root.active-tab == 0; clicked => { root.active-tab = 0; root.picker-open = false; } }
+            Button { text: "Previews"; primary: root.active-tab == 1; clicked => { root.active-tab = 1; root.picker-open = false; } }
+            Button { text: "Overrides"; primary: root.active-tab == 2; clicked => { root.active-tab = 2; root.picker-open = false; } }
+            Button { text: "Test & Tools"; primary: root.active-tab == 3; clicked => { root.active-tab = 3; root.picker-open = false; } }
+        }
+
+        // Visual App Picker Modal (shared across Apps & Overrides)
+        if root.picker-open : SectionCard {
+            dark-mode: root.dark-mode;
+            vertical-stretch: 1;
+            VerticalBox {
+                padding: 14px; spacing: 10px;
+                HorizontalBox {
+                    padding: 0px; spacing: 8px;
+                    Text { text: root.picker-title; font-size: 16px; font-weight: 600; color: root.ink; vertical-alignment: center; horizontal-stretch: 1; }
+                    Button { text: "Browse .exe..."; clicked => { root.browse-picker-exe(); } }
+                    Button { text: "Cancel"; clicked => { root.picker-open = false; } }
+                }
+                LineEdit {
+                    text <=> root.picker-filter;
+                    placeholder-text: "Search installed apps (e.g. Firefox, Code, Paint.NET, SumatraPDF)...";
+                    edited(txt) => { root.filter-picker(txt); }
+                }
+                ListView {
+                    vertical-stretch: 1;
+                    for app[idx] in root.filtered-apps : Rectangle {
+                        height: 46px;
+                        border-radius: 8px;
+                        background: ta.has-hover ? (root.dark-mode ? #334155 : #eef2ff) : transparent;
+                        HorizontalBox {
+                            padding: 8px; spacing: 10px;
+                            Image { source: app.icon; width: 26px; height: 26px; image-fit: contain; }
+                            VerticalBox {
+                                padding: 0px; spacing: 1px; horizontal-stretch: 1;
+                                Text { text: app.name; font-weight: 600; font-size: 13px; color: root.ink; }
+                                Text { text: app.path; font-size: 11px; color: root.muted; }
+                            }
+                        }
+                        ta := TouchArea { clicked => { root.select-app-from-picker(idx); } }
+                    }
+                }
+            }
+        }
+
+        // TAB 0: APPS & MULTI-APP CONTEXT MENU
+        if !root.picker-open && root.active-tab == 0 : VerticalBox {
+            vertical-stretch: 1; padding: 0px; spacing: 8px;
+            HorizontalBox {
+                padding: 0px; spacing: 8px;
+                Text {
+                    text: "Assign one or more apps per type. The Default opens on double-click; extra apps show on hover under 'Open with PewView >' (Win11: Show more options).";
+                    color: root.muted; font-size: 11.5px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1;
+                }
+                CheckBox { text: "Show paths"; checked <=> root.show-paths; }
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalBox {
+                    padding: 2px; spacing: 10px;
+                    CategoryCard { dark-mode: root.dark-mode; show-paths: root.show-paths; title: "PDF documents (.pdf)"; summary: root.pdf-summary; category-key: "pdf"; apps: root.pdf-apps; add-clicked(k) => { root.open-app-picker(k); } make-default-clicked(k, i) => { root.make-default-app(k, i); } remove-clicked(k, i) => { root.remove-assigned-app(k, i); } }
+                    CategoryCard { dark-mode: root.dark-mode; show-paths: root.show-paths; title: "Code & SQL (.sql, .json, .md, .yaml, .toml, .css, .js)"; summary: root.code-summary; category-key: "code"; apps: root.code-apps; add-clicked(k) => { root.open-app-picker(k); } make-default-clicked(k, i) => { root.make-default-app(k, i); } remove-clicked(k, i) => { root.remove-assigned-app(k, i); } }
+                    CategoryCard { dark-mode: root.dark-mode; show-paths: root.show-paths; title: "XML files (.xml)"; summary: root.xml-summary; category-key: "xml"; apps: root.xml-apps; add-clicked(k) => { root.open-app-picker(k); } make-default-clicked(k, i) => { root.make-default-app(k, i); } remove-clicked(k, i) => { root.remove-assigned-app(k, i); } }
+                    CategoryCard { dark-mode: root.dark-mode; show-paths: root.show-paths; title: "HTML pages (.html, .htm)"; summary: root.html-summary; category-key: "html"; apps: root.html-apps; add-clicked(k) => { root.open-app-picker(k); } make-default-clicked(k, i) => { root.make-default-app(k, i); } remove-clicked(k, i) => { root.remove-assigned-app(k, i); } }
+                    CategoryCard { dark-mode: root.dark-mode; show-paths: root.show-paths; title: "Raster / pixel images (.png, .jpg, .bmp, .tif, .tga, .psd, .qoi)"; summary: root.raster-summary; category-key: "raster"; apps: root.raster-apps; add-clicked(k) => { root.open-app-picker(k); } make-default-clicked(k, i) => { root.make-default-app(k, i); } remove-clicked(k, i) => { root.remove-assigned-app(k, i); } }
+                    CategoryCard { dark-mode: root.dark-mode; show-paths: root.show-paths; title: "Vector graphics (.svg, .svgz)"; summary: root.vector-summary; category-key: "vector"; apps: root.vector-apps; add-clicked(k) => { root.open-app-picker(k); } make-default-clicked(k, i) => { root.make-default-app(k, i); } remove-clicked(k, i) => { root.remove-assigned-app(k, i); } }
+                    CategoryCard { dark-mode: root.dark-mode; show-paths: root.show-paths; title: "Web & animated images (.webp, .gif)"; summary: root.web-summary; category-key: "web"; apps: root.web-apps; add-clicked(k) => { root.open-app-picker(k); } make-default-clicked(k, i) => { root.make-default-app(k, i); } remove-clicked(k, i) => { root.remove-assigned-app(k, i); } }
+                    CategoryCard { dark-mode: root.dark-mode; show-paths: root.show-paths; title: "Modern & HDR images (.jxl, .avif, .heic, .exr, .hdr, .dds)"; summary: root.modern-summary; category-key: "modern"; apps: root.modern-apps; add-clicked(k) => { root.open-app-picker(k); } make-default-clicked(k, i) => { root.make-default-app(k, i); } remove-clicked(k, i) => { root.remove-assigned-app(k, i); } }
+                }
+            }
+        }
+
+        // TAB 1: PREVIEWS
+        if !root.picker-open && root.active-tab == 1 : VerticalBox {
+            vertical-stretch: 1; padding: 2px; spacing: 12px;
+            SectionCard {
+                dark-mode: root.dark-mode;
+                VerticalBox {
+                    padding: 14px; spacing: 10px;
+                    Text { text: "Preview style options"; font-weight: 600; font-size: 14px; color: root.ink; }
+                    HorizontalBox {
+                        padding: 0px; spacing: 10px;
+                        Text { text: "PDF badge:"; width: 100px; vertical-alignment: center; color: root.muted; }
+                        ComboBox {
+                            horizontal-stretch: 1;
+                            model: ["Top-right PDF pill + crimson border (recommended)", "Bottom-right PDF pill + crimson border", "Crimson border only"];
+                            current-index <=> root.pdf-badge-index;
+                        }
+                    }
+                    HorizontalBox {
+                        padding: 0px; spacing: 10px;
+                        Text { text: "HTML preview:"; width: 100px; vertical-alignment: center; color: root.muted; }
+                        ComboBox {
+                            horizontal-stretch: 1;
+                            model: ["Code summary card (fast, ~1.5 ms)", "Rendered page (WebView2 COM snapshot)"];
+                            current-index <=> root.html-mode-index;
+                        }
+                    }
+                }
+            }
+            SectionCard {
+                dark-mode: root.dark-mode;
+                VerticalBox {
+                    padding: 14px; spacing: 10px;
+                    Text { text: "Enabled thumbnail categories"; font-weight: 600; font-size: 14px; color: root.ink; }
+                    Text { text: "Uncheck a category to show PewView's custom file-type icon instead of generating a live thumbnail."; font-size: 12px; color: root.muted; wrap: word-wrap; }
+                    HorizontalBox {
+                        padding: 0px; spacing: 16px;
+                        CheckBox { text: "PDF"; checked <=> root.enable-pdf; }
+                        CheckBox { text: "XML"; checked <=> root.enable-xml; }
+                        CheckBox { text: "HTML"; checked <=> root.enable-html; }
+                        CheckBox { text: "Code & SQL"; checked <=> root.enable-code; }
+                        CheckBox { text: "Images"; checked <=> root.enable-image; }
+                    }
+                }
+            }
+            Rectangle { vertical-stretch: 1; }
+        }
+
+        // TAB 2: PER-EXTENSION OVERRIDES
+        if !root.picker-open && root.active-tab == 2 : VerticalBox {
+            vertical-stretch: 1; padding: 2px; spacing: 12px;
+            SectionCard {
+                dark-mode: root.dark-mode;
+                vertical-stretch: 1;
+                VerticalBox {
+                    padding: 14px; spacing: 10px;
+                    Text { text: "Per-extension image overrides"; font-weight: 600; font-size: 14px; color: root.ink; }
+                    Text { text: "Send a specific image extension (for example .psd or .jxl) to a dedicated editor without changing the whole category."; font-size: 12px; color: root.muted; wrap: word-wrap; }
+                    HorizontalBox {
+                        padding: 0px; spacing: 8px;
+                        LineEdit { text <=> root.override-ext; width: 100px; placeholder-text: ".psd"; }
+                        Button { text: "Choose app..."; clicked => { root.add-override-via-picker(); } }
+                        Rectangle { horizontal-stretch: 1; }
+                        Button { text: "Clear all"; clicked => { root.clear-overrides(); } }
+                    }
+                    if root.overrides.length == 0 : Text { text: "No per-extension overrides configured."; font-size: 12px; color: root.muted; }
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalBox {
+                            padding: 0px; spacing: 6px;
+                            for ov[idx] in root.overrides : Rectangle {
+                                border-radius: 8px;
+                                background: root.dark-mode ? #0f172a : #f8fafc;
+                                HorizontalBox {
+                                    padding: 8px; spacing: 10px;
+                                    Rectangle {
+                                        border-radius: 6px;
+                                        background: root.dark-mode ? #1e293b : #e2e8f0;
+                                        HorizontalBox {
+                                            padding-left: 8px; padding-right: 8px; padding-top: 2px; padding-bottom: 2px;
+                                            Text { text: ov.ext; font-weight: 700; font-size: 12px; color: root.ink; vertical-alignment: center; }
+                                        }
+                                    }
+                                    Image { source: ov.icon; width: 22px; height: 22px; image-fit: contain; }
+                                    VerticalBox {
+                                        padding: 0px; spacing: 1px; horizontal-stretch: 1;
+                                        Text { text: ov.name; font-weight: 600; font-size: 12.5px; color: root.ink; }
+                                        if root.show-paths : Text { text: ov.path; font-size: 11px; color: root.muted; }
+                                    }
+                                    Button { text: "Remove"; clicked => { root.remove-override(idx); } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // TAB 3: TEST & TOOLS
+        if !root.picker-open && root.active-tab == 3 : VerticalBox {
+            vertical-stretch: 1; padding: 2px; spacing: 12px;
+            SectionCard {
+                dark-mode: root.dark-mode;
+                HorizontalBox {
+                    padding: 14px; spacing: 10px;
+                    VerticalBox {
+                        padding: 0px; spacing: 2px; horizontal-stretch: 1;
+                        Text { text: root.health-title; font-weight: 600; font-size: 13.5px; color: root.ink; }
+                        Text { text: root.health-detail; font-size: 12px; color: root.muted; wrap: word-wrap; }
+                    }
+                    if root.show-health-action : Button { text: root.health-action-label; clicked => { root.health-action(); } }
+                }
+            }
+            SectionCard {
+                dark-mode: root.dark-mode;
+                HorizontalBox {
+                    padding: 14px; spacing: 14px;
+                    Rectangle {
+                        width: 112px; height: 112px;
+                        border-radius: 8px; border-width: 1px;
+                        border-color: root.dark-mode ? #334155 : #e2e8f0;
+                        background: root.dark-mode ? #0f172a : #f7f8fc;
+                        Image { source: root.preview-image; width: 104px; height: 104px; image-fit: contain; }
+                    }
+                    VerticalBox {
+                        padding: 0px; spacing: 6px; horizontal-stretch: 1;
+                        Text { text: "Live COM Preview & InfoTip Test"; font-weight: 600; font-size: 14px; color: root.ink; }
+                        Text { text: root.preview-status; font-size: 12px; color: root.muted; wrap: word-wrap; }
+                        if root.preview-infotip != "" : Text { text: "Hover InfoTip: " + root.preview-infotip; font-size: 12px; color: root.ink; }
+                    }
+                    Button { text: "Test file..."; clicked => { root.test-preview(); } }
+                }
+            }
+            SectionCard {
+                dark-mode: root.dark-mode;
+                VerticalBox {
+                    padding: 14px; spacing: 10px;
+                    HorizontalBox {
+                        padding: 0px; spacing: 10px;
+                        Button { text: "Refresh Explorer thumbnails"; clicked => { root.refresh-thumbnails(); } }
+                        Button { text: root.update-checking ? "Checking..." : "Check for updates"; enabled: !root.update-checking; clicked => { root.check-updates(); } }
+                        Button { text: "About"; clicked => { root.about-pewview(); } }
+                        Rectangle { horizontal-stretch: 1; }
+                        Button { text: "Uninstall PewView"; clicked => { root.uninstall-pewview(); } }
+                    }
+                    if root.update-banner != "" : HorizontalBox {
+                        padding: 0px; spacing: 10px;
+                        Text { text: root.update-banner; font-size: 12px; color: root.ink; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                        if root.show-update-link : Button { text: "Open Releases"; primary: true; clicked => { root.open-update-url(); } }
+                    }
+                }
+            }
+            Rectangle { vertical-stretch: 1; }
+        }
+
+        Text { text: root.status-text; font-size: 12px; color: root.muted; wrap: word-wrap; }
+
+        // Bottom Bar
+        HorizontalBox {
+            spacing: 10px;
+            Button { text: "Set PewView as Default App..."; clicked => { root.set-default-apps(); } }
+            Button { text: "Reset defaults"; clicked => { root.reset-defaults(); } }
+            Rectangle { horizontal-stretch: 1; }
+            Button { text: "Save settings"; primary: true; clicked => { root.save-settings(); } }
+        }
+    }
+}

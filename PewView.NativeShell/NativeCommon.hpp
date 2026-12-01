@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -24,7 +25,8 @@ enum class PewFileKind {
     Toml = 8,
     Markdown = 9,
     Css = 10,
-    JavaScript = 11
+    JavaScript = 11,
+    Sql = 12
 };
 
 enum class PdfBadgeStyle {
@@ -37,7 +39,8 @@ inline bool IsCodeFileKind(PewFileKind kind) {
     return kind == PewFileKind::Xml || kind == PewFileKind::Html
         || kind == PewFileKind::Json || kind == PewFileKind::Yaml
         || kind == PewFileKind::Toml || kind == PewFileKind::Markdown
-        || kind == PewFileKind::Css || kind == PewFileKind::JavaScript;
+        || kind == PewFileKind::Css || kind == PewFileKind::JavaScript
+        || kind == PewFileKind::Sql;
 }
 
 struct PewSettings {
@@ -91,6 +94,90 @@ inline std::string ToLowerAscii(std::string s) {
 inline std::wstring GetFileExtensionLower(const std::wstring& path) {
     const wchar_t* ext = PathFindExtensionW(path.c_str());
     return ext ? ToLowerCopy(ext) : std::wstring{};
+}
+
+inline bool IsPewViewExecutable(const std::wstring& exePath) {
+    if (exePath.empty()) return false;
+    std::wstring lower = ToLowerCopy(exePath);
+    size_t slash = lower.find_last_of(L"\\/");
+    std::wstring fname = (slash == std::wstring::npos) ? lower : lower.substr(slash + 1);
+    return fname.find(L"pewview") != std::wstring::npos
+        || fname == L"openwith.exe"
+        || fname == L"launchwinapp.exe"
+        || fname == L"applicationframehost.exe";
+}
+
+inline std::wstring ReadDetectedDefaultViewer(const wchar_t* keyName) {
+    if (!keyName || !*keyName) return {};
+    HKEY key{};
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\PewView\\DetectedDefaults", 0, KEY_READ, &key) != ERROR_SUCCESS) {
+        return {};
+    }
+    wchar_t buf[MAX_PATH * 2]{};
+    DWORD sz = sizeof(buf), type = 0;
+    bool ok = RegQueryValueExW(key, keyName, nullptr, &type, reinterpret_cast<BYTE*>(buf), &sz) == ERROR_SUCCESS
+        && (type == REG_SZ || type == REG_EXPAND_SZ);
+    RegCloseKey(key);
+    if (!ok) return {};
+    std::wstring val(buf);
+    if (IsPewViewExecutable(val)) return {};
+    DWORD attrs = GetFileAttributesW(val.c_str());
+    return (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) ? val : std::wstring{};
+}
+
+inline std::wstring FindFirstExistingPath(std::initializer_list<const wchar_t*> relCandidates) {
+    auto fileOk = [](const std::wstring& p) {
+        if (p.empty() || IsPewViewExecutable(p)) return false;
+        DWORD attrs = GetFileAttributesW(p.c_str());
+        return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
+    };
+    std::wstring roots[4];
+    wchar_t buf[MAX_PATH]{};
+    if (GetEnvironmentVariableW(L"LOCALAPPDATA", buf, ARRAYSIZE(buf))) roots[0] = buf;
+    if (GetEnvironmentVariableW(L"ProgramFiles", buf, ARRAYSIZE(buf))) roots[1] = buf;
+    if (GetEnvironmentVariableW(L"ProgramFiles(x86)", buf, ARRAYSIZE(buf))) roots[2] = buf;
+    GetSystemDirectoryW(buf, ARRAYSIZE(buf));
+    roots[3] = buf;
+
+    for (const wchar_t* rel : relCandidates) {
+        if (fileOk(rel)) return rel;
+        for (const auto& root : roots) {
+            if (root.empty()) continue;
+            std::wstring full = root + L"\\" + rel;
+            if (fileOk(full)) return full;
+        }
+    }
+    return {};
+}
+
+inline void SanitizePewSettings(PewSettings& s) {
+    auto clean = [](std::wstring& p) {
+        if (IsPewViewExecutable(p)) p.clear();
+    };
+    clean(s.pdfViewer);
+    clean(s.xmlViewer);
+    clean(s.htmlViewer);
+    clean(s.codeViewer);
+    clean(s.imageViewer);
+    clean(s.vectorImageViewer);
+    clean(s.webImageViewer);
+    clean(s.modernImageViewer);
+
+    for (auto it = s.imageExtensionViewers.begin(); it != s.imageExtensionViewers.end();) {
+        if (IsPewViewExecutable(it->second) || it->second.empty()) {
+            it = s.imageExtensionViewers.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = s.additionalViewers.begin(); it != s.additionalViewers.end();) {
+        auto& vec = it->second;
+        vec.erase(std::remove_if(vec.begin(), vec.end(), [](const std::wstring& p) {
+            return p.empty() || IsPewViewExecutable(p);
+        }), vec.end());
+        if (vec.empty()) it = s.additionalViewers.erase(it);
+        else ++it;
+    }
 }
 
 inline std::string ExtractJsonStringValue(const std::string& json, const std::string& key) {
@@ -315,6 +402,7 @@ inline PewSettings LoadPewSettings() {
     settings.enableHtmlThumbnails = ExtractJsonBoolValue(json, "EnableHtmlThumbnails", true);
     settings.enableCodeThumbnails = ExtractJsonBoolValue(json, "EnableCodeThumbnails", true);
     settings.enableImageThumbnails = ExtractJsonBoolValue(json, "EnableImageThumbnails", true);
+    SanitizePewSettings(settings);
     return settings;
 }
 
@@ -392,6 +480,7 @@ inline PewFileKind DetectFileKind(const std::wstring& path) {
     if (ext == L".md" || ext == L".markdown") return PewFileKind::Markdown;
     if (ext == L".css") return PewFileKind::Css;
     if (ext == L".js" || ext == L".mjs" || ext == L".cjs") return PewFileKind::JavaScript;
+    if (ext == L".sql") return PewFileKind::Sql;
 
     if (ext == L".png" || ext == L".jpg" || ext == L".jpeg" || ext == L".jpe" || ext == L".jfif"
         || ext == L".bmp" || ext == L".dib" || ext == L".gif" || ext == L".tif" || ext == L".tiff") {
@@ -473,6 +562,7 @@ inline std::wstring GetRoutingKey(const std::wstring& filePath) {
     case PewFileKind::Markdown:
     case PewFileKind::Css:
     case PewFileKind::JavaScript:
+    case PewFileKind::Sql:
         return L"code";
     case PewFileKind::ImageFast:
     case PewFileKind::ImageMagick: {
@@ -511,6 +601,7 @@ inline std::vector<std::wstring> ResolveAllViewers(const PewSettings& settings, 
     case PewFileKind::Markdown:
     case PewFileKind::Css:
     case PewFileKind::JavaScript:
+    case PewFileKind::Sql:
         addUnique(!settings.codeViewer.empty() ? settings.codeViewer : settings.xmlViewer);
         break;
     case PewFileKind::ImageFast:
@@ -542,4 +633,44 @@ inline HBITMAP CreateTopDownDib(int width, int height, void** bitsOut) {
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
     return CreateDIBSection(nullptr, &bmi, DIB_RGB_COLORS, bitsOut, nullptr, 0);
+}
+
+inline std::wstring FriendlyExeDisplayName(const std::wstring& exePath) {
+    if (exePath.empty()) return L"Not set";
+    size_t slash = exePath.find_last_of(L"\\/");
+    std::wstring stem = (slash == std::wstring::npos) ? exePath : exePath.substr(slash + 1);
+    auto dot = stem.rfind(L'.');
+    if (dot != std::wstring::npos) stem = stem.substr(0, dot);
+    std::wstring lower = ToLowerCopy(stem);
+
+    struct KnownName { const wchar_t* exe; const wchar_t* name; };
+    static constexpr KnownName kNames[] = {
+        { L"brave", L"Brave Browser" },
+        { L"msedge", L"Microsoft Edge" },
+        { L"chrome", L"Google Chrome" },
+        { L"firefox", L"Mozilla Firefox" },
+        { L"thorium", L"Thorium Browser" },
+        { L"code", L"Visual Studio Code" },
+        { L"cursor", L"Cursor" },
+        { L"notepad++", L"Notepad++" },
+        { L"notepad", L"Notepad" },
+        { L"mspaint", L"Paint" },
+        { L"paintdotnet", L"Paint.NET" },
+        { L"inkscape", L"Inkscape" },
+        { L"i_view64", L"IrfanView" },
+        { L"i_view32", L"IrfanView" },
+        { L"xnviewmp", L"XnViewMP" },
+        { L"honeyview", L"Honeyview" },
+        { L"imageglass", L"ImageGlass" },
+        { L"gimp-2.10", L"GIMP" },
+        { L"sumatrapdf", L"SumatraPDF" },
+        { L"acrobat", L"Adobe Acrobat" },
+        { L"acrord32", L"Adobe Acrobat Reader" },
+        { L"sublime_text", L"Sublime Text" }
+    };
+    for (const auto& k : kNames) {
+        if (lower == k.exe) return k.name;
+    }
+    if (!stem.empty()) stem[0] = static_cast<wchar_t>(towupper(stem[0]));
+    return stem;
 }
