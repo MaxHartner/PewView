@@ -8,6 +8,7 @@ public interface IViewerDiscovery
     IReadOnlyList<ViewerCandidate> FindInstalledXmlViewers();
     IReadOnlyList<ViewerCandidate> FindInstalledHtmlViewers();
     IReadOnlyList<ViewerCandidate> FindInstalledImageViewers();
+    IReadOnlyList<ViewerCandidate> FindInstalledVectorViewers();
 }
 
 public sealed class WindowsViewerDiscovery : IViewerDiscovery
@@ -29,12 +30,19 @@ public sealed class WindowsViewerDiscovery : IViewerDiscovery
 
     private static readonly (string Name, string RelativePath)[] KnownImageViewers =
     [
+        ("Paint.NET", @"paint.net\PaintDotNet.exe"),
         ("IrfanView", @"IrfanView\i_view64.exe"),
         ("IrfanView", @"IrfanView\i_view32.exe"),
         ("XnViewMP", @"XnViewMP\xnviewmp.exe"),
         ("Honeyview", @"Honeyview\Honeyview.exe"),
         ("ImageGlass", @"ImageGlass\ImageGlass.exe"),
         ("GIMP", @"GIMP 2\bin\gimp-2.10.exe")
+    ];
+
+    private static readonly (string Name, string RelativePath)[] KnownVectorEditors =
+    [
+        ("Inkscape", @"Inkscape\bin\inkscape.exe"),
+        ("Inkscape", @"Inkscape\inkscape.exe")
     ];
 
     public IReadOnlyList<ViewerCandidate> FindInstalledViewers() =>
@@ -57,6 +65,12 @@ public sealed class WindowsViewerDiscovery : IViewerDiscovery
             ProbeKnownPaths(KnownImageViewers, GetStandardApplicationRoots()),
             GetSystemCandidate("Paint", "mspaint.exe"),
             FindInstalledViewers());
+
+    public IReadOnlyList<ViewerCandidate> FindInstalledVectorViewers() =>
+        CombineUnique(
+            ProbeKnownPaths(KnownVectorEditors, GetStandardApplicationRoots()),
+            FindInstalledViewers(),
+            FindInstalledXmlViewers());
 
     private static IEnumerable<ViewerCandidate> GetSystemCandidate(string name, string exeName)
     {

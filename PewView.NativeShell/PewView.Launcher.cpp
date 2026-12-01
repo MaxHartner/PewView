@@ -51,10 +51,20 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 : (!settings.pdfViewer.empty() ? settings.pdfViewer : SystemAppPath(L"notepad.exe"));
             missingLabel = L"HTML";
             break;
+        case PewFileKind::Json:
+        case PewFileKind::Yaml:
+        case PewFileKind::Toml:
+        case PewFileKind::Markdown:
+        case PewFileKind::Css:
+        case PewFileKind::JavaScript:
+            target = !settings.codeViewer.empty() ? settings.codeViewer
+                : (!settings.xmlViewer.empty() ? settings.xmlViewer : SystemAppPath(L"notepad.exe"));
+            missingLabel = L"code";
+            break;
         case PewFileKind::ImageFast:
         case PewFileKind::ImageMagick:
-            target = !settings.imageViewer.empty() ? settings.imageViewer
-                : (!settings.pdfViewer.empty() ? settings.pdfViewer : SystemAppPath(L"mspaint.exe"));
+            target = ResolveImageViewer(settings, filePath);
+            if (target.empty()) target = SystemAppPath(L"mspaint.exe");
             missingLabel = L"image";
             break;
         default:

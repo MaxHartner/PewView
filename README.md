@@ -2,14 +2,13 @@
 
 ![PewView icon](PewView.Settings/Assets/pewview.png)
 
-**PewView** adds fast Windows Explorer thumbnails and custom file-type icons for **PDF**, **XML**, **HTML**, and **30+ image formats** (`.webp`, `.jxl`, `.avif`, `.heic`, `.svg`, `.png`, `.jpg`, `.qoi`, `.psd`, `.exr`, `.hdr`, `.tga`, `.tiff`, `.gif`, `.bmp`, and more) while letting you open each type in your preferred app.
+**PewView** adds fast Windows Explorer thumbnails, InfoTip hover details, multi-app context-menu routing, and custom file-type icons for **PDF**, **XML**, **HTML**, **Code/Docs** (`.json`, `.yaml`, `.toml`, `.md`, `.css`, `.js`), and **30+ image formats** (`.webp`, `.jxl`, `.avif`, `.heic`, `.svg`, `.png`, `.jpg`, `.qoi`, `.psd`, `.exr`, `.hdr`, `.tga`, `.tiff`, `.gif`, `.bmp`, and more) while letting you open each type in your preferred app(s).
 
-- **PDF files**: Renders page 1 inside a crisp crimson-bordered document card with a `PDF` badge and `p.1` label so PDFs never look like plain images.
-- **XML files**: Renders a dark slate syntax-highlighted summary card featuring sampled tags (`<recipe>`, `<ingredient>`, `<instructions>`).
-- **HTML files (two selectable modes)**:
-  - **Code summary card *(default)***: Ultra-fast (`~1.68 ms` warm, in-process C++17) midnight-plum card with an HTML5 crimson `HTML` badge, extracted `<title>` / `<h1>` headline, and semantic tags (`<header>`, `<main>`, `<section>`).
-  - **Rendered page**: Live offscreen sandboxed **WebView2** snapshot (scripts disabled, external network requests blocked) inside an `HTML` mini-browser frame.
-- **Image files**: Treats modern and classic formats alike — including `.webp`, `.jxl` (JPEG XL), `.avif`, `.heic`/`.heif`, `.svg`, `.qoi`, `.psd`, `.dds`, `.exr`, `.hdr`, `.tga`, `.tiff`, `.gif`, `.bmp`, `.png`, `.jpg`, `.ico` — with EXIF auto-orientation and a shared custom `IMG` icon when previews aren't shown.
+- **PDF files**: Renders page 1 at **100% full aspect ratio** inside a crisp crimson-bordered card with a configurable **Top-Right Pill**, **Bottom-Right Pill**, or **Border Only** badge, using 2×/3× PDFium supersampling for razor-sharp thin lines.
+- **XML, HTML & Code/Docs**: Renders dark syntax-highlighted summary cards for **XML**, **HTML** (with selectable **Code summary** or live **WebView2** snapshot), **JSON**, **YAML**, **TOML**, **Markdown**, **CSS**, and **JavaScript** (`~1.5–2.5 ms` warm, in-process C++17).
+- **Image files (grouped by category + per-extension overrides)**: Assign separate apps for **Raster/Pixel**, **Vector** (`.svg`/`.svgz`), **Web/Animated** (`.webp`/`.gif`), and **Modern/HDR** (`.jxl`/`.avif`/`.heic`/`.exr`/`.hdr`/`.dds`), plus per-extension overrides (e.g. `.psd`, `.jxl`). Native C++17 WIC handles standard formats + system WebP/AVIF/HEIC codecs in-process, with automatic `Magick.NET` fallback.
+- **Multi-app Context Menu & InfoTip**: When PewView is the default app for a file type and **2+ apps** are assigned, right-clicking shows **"Open with PewView"** with your alternative apps. Hovering shows page count (PDF), image dimensions, or line count.
+- **Easy Windows Default Apps & Uninstall Restore**: One-click **"Set PewView as Default App…"** in Settings, Health Check banner, live Preview Test dropzone, Light/Dark theme sync, Update Check, and automatic backup/restore of prior file associations on uninstall.
 
 ---
 

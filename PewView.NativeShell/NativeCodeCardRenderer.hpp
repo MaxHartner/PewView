@@ -14,7 +14,8 @@ enum class CodeLineKind {
     OpenTag = 1,
     CloseTag = 2,
     SelfClosingTag = 3,
-    Comment = 4
+    Comment = 4,
+    PlainLine = 5
 };
 
 struct CodePreviewLine {
@@ -97,7 +98,98 @@ inline const CodeCardTheme& GetHtmlTheme() {
     return theme;
 }
 
-inline std::wstring ReadTextSampleFromFile(const std::wstring& path, size_t maxBytes = 256 * 1024) {
+inline const CodeCardTheme& GetJsonTheme() {
+    static const CodeCardTheme theme{
+        L"JSON", L"{ }",
+        Gdiplus::Color(255, 28, 30, 42), Gdiplus::Color(255, 17, 19, 28),
+        Gdiplus::Color(255, 71, 76, 102), Gdiplus::Color(255, 36, 39, 54),
+        Gdiplus::Color(255, 245, 158, 11), Gdiplus::Color(255, 217, 119, 6),
+        Gdiplus::Color(255, 148, 163, 184), Gdiplus::Color(255, 148, 163, 184),
+        Gdiplus::Color(255, 251, 191, 36), Gdiplus::Color(255, 148, 163, 184),
+        Gdiplus::Color(255, 248, 250, 252),
+        { Gdiplus::Color(255, 251, 191, 36), Gdiplus::Color(255, 56, 189, 248),
+          Gdiplus::Color(255, 52, 211, 153), Gdiplus::Color(255, 192, 132, 252) }
+    };
+    return theme;
+}
+
+inline const CodeCardTheme& GetYamlTheme() {
+    static const CodeCardTheme theme{
+        L"YAML", L"---",
+        Gdiplus::Color(255, 36, 25, 44), Gdiplus::Color(255, 20, 15, 27),
+        Gdiplus::Color(255, 92, 62, 108), Gdiplus::Color(255, 46, 32, 56),
+        Gdiplus::Color(255, 244, 63, 94), Gdiplus::Color(255, 225, 29, 72),
+        Gdiplus::Color(255, 167, 159, 194), Gdiplus::Color(255, 148, 163, 184),
+        Gdiplus::Color(255, 244, 114, 182), Gdiplus::Color(255, 244, 63, 94),
+        Gdiplus::Color(255, 248, 250, 252),
+        { Gdiplus::Color(255, 251, 113, 133), Gdiplus::Color(255, 56, 189, 248),
+          Gdiplus::Color(255, 251, 191, 36), Gdiplus::Color(255, 74, 222, 128) }
+    };
+    return theme;
+}
+
+inline const CodeCardTheme& GetTomlTheme() {
+    static const CodeCardTheme theme{
+        L"TOML", L"[ ]",
+        Gdiplus::Color(255, 22, 34, 38), Gdiplus::Color(255, 14, 22, 26),
+        Gdiplus::Color(255, 52, 84, 92), Gdiplus::Color(255, 28, 44, 50),
+        Gdiplus::Color(255, 20, 184, 166), Gdiplus::Color(255, 13, 148, 136),
+        Gdiplus::Color(255, 148, 163, 184), Gdiplus::Color(255, 148, 163, 184),
+        Gdiplus::Color(255, 45, 212, 191), Gdiplus::Color(255, 45, 212, 191),
+        Gdiplus::Color(255, 248, 250, 252),
+        { Gdiplus::Color(255, 45, 212, 191), Gdiplus::Color(255, 251, 191, 36),
+          Gdiplus::Color(255, 96, 165, 250), Gdiplus::Color(255, 251, 113, 133) }
+    };
+    return theme;
+}
+
+inline const CodeCardTheme& GetMarkdownTheme() {
+    static const CodeCardTheme theme{
+        L"MD", L"#",
+        Gdiplus::Color(255, 23, 33, 52), Gdiplus::Color(255, 15, 22, 36),
+        Gdiplus::Color(255, 56, 82, 125), Gdiplus::Color(255, 30, 44, 68),
+        Gdiplus::Color(255, 59, 130, 246), Gdiplus::Color(255, 37, 99, 235),
+        Gdiplus::Color(255, 148, 163, 184), Gdiplus::Color(255, 148, 163, 184),
+        Gdiplus::Color(255, 96, 165, 250), Gdiplus::Color(255, 96, 165, 250),
+        Gdiplus::Color(255, 248, 250, 252),
+        { Gdiplus::Color(255, 96, 165, 250), Gdiplus::Color(255, 52, 211, 153),
+          Gdiplus::Color(255, 251, 191, 36), Gdiplus::Color(255, 244, 114, 182) }
+    };
+    return theme;
+}
+
+inline const CodeCardTheme& GetCssTheme() {
+    static const CodeCardTheme theme{
+        L"CSS", L"{ }",
+        Gdiplus::Color(255, 22, 32, 54), Gdiplus::Color(255, 14, 20, 36),
+        Gdiplus::Color(255, 56, 86, 138), Gdiplus::Color(255, 28, 42, 72),
+        Gdiplus::Color(255, 37, 99, 235), Gdiplus::Color(255, 29, 78, 216),
+        Gdiplus::Color(255, 148, 163, 184), Gdiplus::Color(255, 148, 163, 184),
+        Gdiplus::Color(255, 56, 189, 248), Gdiplus::Color(255, 56, 189, 248),
+        Gdiplus::Color(255, 248, 250, 252),
+        { Gdiplus::Color(255, 56, 189, 248), Gdiplus::Color(255, 167, 139, 250),
+          Gdiplus::Color(255, 52, 211, 153), Gdiplus::Color(255, 251, 191, 36) }
+    };
+    return theme;
+}
+
+inline const CodeCardTheme& GetJsTheme() {
+    static const CodeCardTheme theme{
+        L"JS", L"( )",
+        Gdiplus::Color(255, 36, 32, 20), Gdiplus::Color(255, 22, 20, 14),
+        Gdiplus::Color(255, 102, 88, 42), Gdiplus::Color(255, 48, 42, 26),
+        Gdiplus::Color(255, 234, 179, 8), Gdiplus::Color(255, 202, 138, 4),
+        Gdiplus::Color(255, 180, 170, 140), Gdiplus::Color(255, 160, 155, 135),
+        Gdiplus::Color(255, 250, 204, 21), Gdiplus::Color(255, 250, 204, 21),
+        Gdiplus::Color(255, 254, 249, 195),
+        { Gdiplus::Color(255, 250, 204, 21), Gdiplus::Color(255, 56, 189, 248),
+          Gdiplus::Color(255, 74, 222, 128), Gdiplus::Color(255, 251, 146, 60) }
+    };
+    return theme;
+}
+
+inline std::wstring ReadTextSampleFromFile(const std::wstring& path, bool* isTooLargeOut = nullptr, size_t maxBytes = 256 * 1024) {
+    if (isTooLargeOut) *isTooLargeOut = false;
     HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) return {};
@@ -105,6 +197,11 @@ inline std::wstring ReadTextSampleFromFile(const std::wstring& path, size_t maxB
     LARGE_INTEGER sizeLi{};
     if (!GetFileSizeEx(file, &sizeLi) || sizeLi.QuadPart <= 0) {
         CloseHandle(file);
+        return {};
+    }
+    if (sizeLi.QuadPart > 50LL * 1024LL * 1024LL) {
+        CloseHandle(file);
+        if (isTooLargeOut) *isTooLargeOut = true;
         return {};
     }
 
@@ -597,6 +694,8 @@ inline HBITMAP RenderCodeCardNative(const CodeCardTheme& theme, const CodePrevie
 
                 if (line.kind == CodeLineKind::Comment) {
                     drawSeg(prefix + line.tagName + suffix, tagBrush);
+                } else if (line.kind == CodeLineKind::PlainLine) {
+                    drawSeg(line.tagName, tagBrush);
                 } else {
                     drawSeg(prefix, bracketBrush);
                     drawSeg(line.tagName, tagBrush);
@@ -609,12 +708,59 @@ inline HBITMAP RenderCodeCardNative(const CodeCardTheme& theme, const CodePrevie
     return dib;
 }
 
+inline CodePreviewModel BuildGenericCodePreview(const std::wstring& content, PewFileKind kind, bool isTooLarge, int maxLines) {
+    CodePreviewModel model;
+    if (isTooLarge) {
+        model.lines = { { CodeLineKind::Comment, L"> 50 MB file", 0, 0 } };
+        return model;
+    }
+
+    std::vector<std::wstring> rawLines;
+    size_t start = 0;
+    while (start < content.size() && rawLines.size() < 200) {
+        size_t end = content.find(L'\n', start);
+        if (end == std::string::npos) end = content.size();
+        std::wstring line = content.substr(start, end - start);
+        if (!line.empty() && line.back() == L'\r') line.pop_back();
+        size_t first = 0;
+        while (first < line.size() && iswspace(line[first])) ++first;
+        if (first < line.size()) {
+            std::wstring trimmed = line.substr(first);
+            if (kind == PewFileKind::Markdown && trimmed[0] == L'#' && model.headline.empty()) {
+                size_t hStart = 0;
+                while (hStart < trimmed.size() && (trimmed[hStart] == L'#' || iswspace(trimmed[hStart]))) ++hStart;
+                model.headline = trimmed.substr(hStart, (std::min<size_t>)(26, trimmed.size() - hStart));
+            }
+            if (trimmed.size() > 18) trimmed = trimmed.substr(0, 17) + L"\x2026";
+            rawLines.push_back(trimmed);
+        }
+        start = end + 1;
+    }
+
+    if (rawLines.empty()) {
+        model.isEmpty = true;
+        model.lines = { { CodeLineKind::Comment, L"empty", 0, 0 } };
+        return model;
+    }
+
+    int count = (std::min)(maxLines, static_cast<int>(rawLines.size()));
+    for (int i = 0; i < count; ++i) {
+        model.lines.push_back({ CodeLineKind::PlainLine, rawLines[i], i == 0 ? 0 : 1, i % 4 });
+    }
+    return model;
+}
+
 } // namespace detail
 
 inline HBITMAP RenderXmlThumbnailNative(const std::wstring& filePath, int requestedSize) {
-    std::wstring content = detail::ReadTextSampleFromFile(filePath);
+    bool tooLarge = false;
+    std::wstring content = detail::ReadTextSampleFromFile(filePath, &tooLarge);
+    if (tooLarge) {
+        detail::CodePreviewModel m;
+        m.lines = { { detail::CodeLineKind::Comment, L"> 50 MB", 0, 0 } };
+        return detail::RenderCodeCardNative(detail::GetXmlTheme(), m, requestedSize);
+    }
     if (content.empty()) {
-        // Still distinguish non-existent vs truly 0-byte empty file
         DWORD attrs = GetFileAttributesW(filePath.c_str());
         if (attrs == INVALID_FILE_ATTRIBUTES) return nullptr;
     }
@@ -624,7 +770,13 @@ inline HBITMAP RenderXmlThumbnailNative(const std::wstring& filePath, int reques
 }
 
 inline HBITMAP RenderHtmlCodeThumbnailNative(const std::wstring& filePath, int requestedSize) {
-    std::wstring content = detail::ReadTextSampleFromFile(filePath);
+    bool tooLarge = false;
+    std::wstring content = detail::ReadTextSampleFromFile(filePath, &tooLarge);
+    if (tooLarge) {
+        detail::CodePreviewModel m;
+        m.lines = { { detail::CodeLineKind::Comment, L"> 50 MB", 0, 0 } };
+        return detail::RenderCodeCardNative(detail::GetHtmlTheme(), m, requestedSize);
+    }
     if (content.empty()) {
         DWORD attrs = GetFileAttributesW(filePath.c_str());
         if (attrs == INVALID_FILE_ATTRIBUTES) return nullptr;
@@ -632,4 +784,52 @@ inline HBITMAP RenderHtmlCodeThumbnailNative(const std::wstring& filePath, int r
     int maxInner = requestedSize < 110 ? 2 : 3;
     auto model = detail::BuildHtmlPreview(content, maxInner);
     return detail::RenderCodeCardNative(detail::GetHtmlTheme(), model, requestedSize);
+}
+
+inline HBITMAP RenderGenericCodeThumbnailNative(const std::wstring& filePath, PewFileKind kind, int requestedSize) {
+    bool tooLarge = false;
+    std::wstring content = detail::ReadTextSampleFromFile(filePath, &tooLarge);
+    if (!tooLarge && content.empty()) {
+        DWORD attrs = GetFileAttributesW(filePath.c_str());
+        if (attrs == INVALID_FILE_ATTRIBUTES) return nullptr;
+    }
+    int maxLines = requestedSize < 110 ? 3 : 4;
+    auto model = detail::BuildGenericCodePreview(content, kind, tooLarge, maxLines);
+    const detail::CodeCardTheme* theme = &detail::GetJsonTheme();
+    switch (kind) {
+    case PewFileKind::Yaml: theme = &detail::GetYamlTheme(); break;
+    case PewFileKind::Toml: theme = &detail::GetTomlTheme(); break;
+    case PewFileKind::Markdown: theme = &detail::GetMarkdownTheme(); break;
+    case PewFileKind::Css: theme = &detail::GetCssTheme(); break;
+    case PewFileKind::JavaScript: theme = &detail::GetJsTheme(); break;
+    default: break;
+    }
+    return detail::RenderCodeCardNative(*theme, model, requestedSize);
+}
+
+inline int CountFileLinesFast(const std::wstring& path, bool* truncatedOut = nullptr) {
+    if (truncatedOut) *truncatedOut = false;
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return 0;
+    LARGE_INTEGER sizeLi{};
+    if (!GetFileSizeEx(file, &sizeLi) || sizeLi.QuadPart <= 0) {
+        CloseHandle(file);
+        return 0;
+    }
+    if (sizeLi.QuadPart > 10LL * 1024LL * 1024LL) {
+        CloseHandle(file);
+        if (truncatedOut) *truncatedOut = true;
+        return 0;
+    }
+    std::string buf(65536, '\0');
+    int lines = 1;
+    DWORD read = 0;
+    while (ReadFile(file, buf.data(), static_cast<DWORD>(buf.size()), &read, nullptr) && read > 0) {
+        for (DWORD i = 0; i < read; ++i) {
+            if (buf[i] == '\n') ++lines;
+        }
+    }
+    CloseHandle(file);
+    return lines;
 }

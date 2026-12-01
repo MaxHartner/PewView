@@ -22,7 +22,7 @@ add_executable(PewView.NativeSetup PewView.NativeSetup.cpp)
 set_property(TARGET PewView.NativeSetup PROPERTY LINK_FLAGS "-Wl,--subsystem,windows")
 target_sources(PewView.NativeSetup PRIVATE PewView.NativeSetup.rc)
 target_compile_definitions(PewView.NativeSetup PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN)
-target_link_libraries(PewView.NativeSetup PRIVATE advapi32 shell32 shlwapi)
+target_link_libraries(PewView.NativeSetup PRIVATE advapi32 shell32 shlwapi ole32 uuid)
 target_link_options(PewView.NativeSetup PRIVATE -static -static-libgcc -static-libstdc++)
 
 add_executable(PewView.NativeProbe PewView.NativeProbe.cpp)

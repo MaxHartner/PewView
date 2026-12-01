@@ -30,12 +30,24 @@ public sealed class FileOpenService
                     "notepad.exe",
                     "HTML");
                 break;
+            case SupportedThumbnailKind.Json:
+            case SupportedThumbnailKind.Yaml:
+            case SupportedThumbnailKind.Toml:
+            case SupportedThumbnailKind.Markdown:
+            case SupportedThumbnailKind.Css:
+            case SupportedThumbnailKind.JavaScript:
+                OpenWithFallback(
+                    filePath,
+                    !string.IsNullOrWhiteSpace(configuration.CodeExecutablePath)
+                        ? configuration.CodeExecutablePath
+                        : configuration.XmlExecutablePath,
+                    "notepad.exe",
+                    "code/document");
+                break;
             case SupportedThumbnailKind.Image:
                 OpenWithFallback(
                     filePath,
-                    !string.IsNullOrWhiteSpace(configuration.ImageExecutablePath)
-                        ? configuration.ImageExecutablePath
-                        : configuration.ExecutablePath,
+                    configuration.ResolveImageViewer(filePath),
                     "mspaint.exe",
                     "image");
                 break;

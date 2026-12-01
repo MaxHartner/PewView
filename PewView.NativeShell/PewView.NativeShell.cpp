@@ -6,6 +6,8 @@
 #include <thumbcache.h>
 #include <objbase.h>
 #include <shobjidl.h>
+#include <shlobj.h>
+#include <shellapi.h>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -19,6 +21,10 @@
 
 static const CLSID CLSID_PewViewThumbnail =
 { 0xc7c68c10, 0x7d4d, 0x4df2, { 0x9e, 0x6b, 0x6a, 0xb2, 0xa0, 0xdc, 0x7a, 0x02 } };
+static const CLSID CLSID_PewViewContextMenu =
+{ 0xc7c68c10, 0x7d4d, 0x4df2, { 0x9e, 0x6b, 0x6a, 0xb2, 0xa0, 0xdc, 0x7a, 0x03 } };
+static const CLSID CLSID_PewViewInfoTip =
+{ 0xc7c68c10, 0x7d4d, 0x4df2, { 0x9e, 0x6b, 0x6a, 0xb2, 0xa0, 0xdc, 0x7a, 0x04 } };
 static const IID IID_PewViewUnknown =
 { 0x00000000, 0x0000, 0x0000, { 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
 static const IID IID_PewViewClassFactory =
@@ -407,21 +413,24 @@ public:
         *bitmap = nullptr;
         *alpha = WTSAT_ARGB;
 
+        PewSettings settings = LoadPewSettingsCached();
         PewFileKind kind = DetectFileKind(file_);
         if (kind == PewFileKind::Pdf) {
-            *bitmap = RenderPdfThumbnailNative(g_module, file_, static_cast<int>(cx));
+            if (!settings.enablePdfThumbnails) return E_FAIL;
+            *bitmap = RenderPdfThumbnailNative(g_module, file_, static_cast<int>(cx), settings.pdfBadgeStyle);
             if (*bitmap) {
                 LogMessage(L"GetThumbnail succeeded via native C++17 PDFium", false);
                 return S_OK;
             }
         } else if (kind == PewFileKind::Xml) {
+            if (!settings.enableXmlThumbnails) return E_FAIL;
             *bitmap = RenderXmlThumbnailNative(file_, static_cast<int>(cx));
             if (*bitmap) {
                 LogMessage(L"GetThumbnail succeeded via native C++17 XML", false);
                 return S_OK;
             }
         } else if (kind == PewFileKind::Html) {
-            PewSettings settings = LoadPewSettings();
+            if (!settings.enableHtmlThumbnails) return E_FAIL;
             if (!settings.htmlRenderedMode) {
                 *bitmap = RenderHtmlCodeThumbnailNative(file_, static_cast<int>(cx));
                 if (*bitmap) {
@@ -429,11 +438,42 @@ public:
                     return S_OK;
                 }
             }
+        } else if (kind == PewFileKind::Json || kind == PewFileKind::Yaml || kind == PewFileKind::Toml
+                   || kind == PewFileKind::Markdown || kind == PewFileKind::Css || kind == PewFileKind::JavaScript) {
+            if (!settings.enableCodeThumbnails) return E_FAIL;
+            *bitmap = RenderGenericCodeThumbnailNative(file_, kind, static_cast<int>(cx));
+            if (*bitmap) {
+                LogMessage(L"GetThumbnail succeeded via native C++17 CodeCard", false);
+                return S_OK;
+            }
         } else if (kind == PewFileKind::ImageFast) {
+            if (!settings.enableImageThumbnails) return E_FAIL;
             *bitmap = RenderImageWicNative(file_, static_cast<int>(cx));
             if (*bitmap) {
                 LogMessage(L"GetThumbnail succeeded via native C++17 WIC", false);
                 return S_OK;
+            }
+        } else if (kind == PewFileKind::ImageMagick) {
+            if (!settings.enableImageThumbnails) return E_FAIL;
+            auto ext = GetFileExtensionLower(file_);
+            if (ext == L".qoi") {
+                *bitmap = RenderQoiNative(file_, static_cast<int>(cx));
+                if (*bitmap) {
+                    LogMessage(L"GetThumbnail succeeded via native C++17 QOI", false);
+                    return S_OK;
+                }
+            } else if (ext == L".tga") {
+                *bitmap = RenderTgaNative(file_, static_cast<int>(cx));
+                if (*bitmap) {
+                    LogMessage(L"GetThumbnail succeeded via native C++17 TGA", false);
+                    return S_OK;
+                }
+            } else if (ext == L".webp" || ext == L".avif" || ext == L".heic" || ext == L".heif") {
+                *bitmap = RenderImageWicNative(file_, static_cast<int>(cx));
+                if (*bitmap) {
+                    LogMessage(L"GetThumbnail succeeded via native C++17 WIC codec", false);
+                    return S_OK;
+                }
             }
         }
 
@@ -450,9 +490,243 @@ public:
     }
 };
 
+class ContextMenuProvider final : public IShellExtInit, public IContextMenu {
+    long refs_ = 1;
+    std::vector<std::wstring> files_;
+    std::vector<std::wstring> viewers_;
+
+    static std::wstring ExeDisplayName(const std::wstring& exePath) {
+        const wchar_t* name = PathFindFileNameW(exePath.c_str());
+        std::wstring s = name ? name : exePath;
+        auto dot = s.rfind(L'.');
+        if (dot != std::wstring::npos) s = s.substr(0, dot);
+        return s;
+    }
+
+public:
+    ContextMenuProvider() { InterlockedIncrement(&g_objects); }
+    ~ContextMenuProvider() { InterlockedDecrement(&g_objects); }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** object) override {
+        if (!object) return E_POINTER;
+        *object = nullptr;
+        if (iid == IID_PewViewUnknown || iid == IID_IShellExtInit)
+            *object = static_cast<IShellExtInit*>(this);
+        else if (iid == IID_IContextMenu)
+            *object = static_cast<IContextMenu*>(this);
+        else
+            return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)InterlockedIncrement(&refs_); }
+    ULONG STDMETHODCALLTYPE Release() override {
+        long refs = InterlockedDecrement(&refs_);
+        if (!refs) delete this;
+        return (ULONG)refs;
+    }
+
+    HRESULT STDMETHODCALLTYPE Initialize(PCIDLIST_ABSOLUTE, IDataObject* dataObject, HKEY) override {
+        files_.clear();
+        viewers_.clear();
+        if (!dataObject) return E_INVALIDARG;
+
+        FORMATETC fmt{ CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
+        STGMEDIUM stg{};
+        if (FAILED(dataObject->GetData(&fmt, &stg))) return E_INVALIDARG;
+
+        HDROP hdrop = static_cast<HDROP>(GlobalLock(stg.hGlobal));
+        if (hdrop) {
+            UINT count = DragQueryFileW(hdrop, 0xFFFFFFFF, nullptr, 0);
+            for (UINT i = 0; i < count && i < 64; ++i) {
+                wchar_t path[MAX_PATH * 2]{};
+                if (DragQueryFileW(hdrop, i, path, ARRAYSIZE(path)) > 0) {
+                    files_.emplace_back(path);
+                }
+            }
+            GlobalUnlock(stg.hGlobal);
+        }
+        ReleaseStgMedium(&stg);
+        return files_.empty() ? E_FAIL : S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE QueryContextMenu(HMENU hmenu, UINT indexMenu, UINT idCmdFirst, UINT idCmdLast, UINT uFlags) override {
+        if ((uFlags & CMF_DEFAULTONLY) || files_.empty()) {
+            return MAKE_HRESULT(SEVERITY_SUCCESS, 0, 0);
+        }
+
+        PewSettings settings = LoadPewSettingsCached();
+        viewers_ = ResolveAllViewers(settings, files_[0]);
+        // Only show when 2+ apps are assigned to this file type
+        if (viewers_.size() < 2) {
+            return MAKE_HRESULT(SEVERITY_SUCCESS, 0, 0);
+        }
+
+        HMENU sub = CreatePopupMenu();
+        if (!sub) return MAKE_HRESULT(SEVERITY_SUCCESS, 0, 0);
+
+        UINT added = 0;
+        for (size_t i = 0; i < viewers_.size() && (idCmdFirst + added) <= idCmdLast; ++i) {
+            std::wstring label = ExeDisplayName(viewers_[i]);
+            if (i == 0) label += L" (Default)";
+            InsertMenuW(sub, static_cast<UINT>(i), MF_BYPOSITION | MF_STRING, idCmdFirst + added, label.c_str());
+            ++added;
+        }
+
+        if (added == 0) {
+            DestroyMenu(sub);
+            return MAKE_HRESULT(SEVERITY_SUCCESS, 0, 0);
+        }
+
+        std::wstring menuTitle = files_.size() > 1
+            ? (L"Open " + std::to_wstring(files_.size()) + L" files with PewView")
+            : L"Open with PewView";
+
+        MENUITEMINFOW mii{ sizeof(mii) };
+        mii.fMask = MIIM_SUBMENU | MIIM_STRING | MIIM_ID;
+        mii.wID = idCmdFirst + added;
+        mii.hSubMenu = sub;
+        mii.dwTypeData = const_cast<wchar_t*>(menuTitle.c_str());
+        InsertMenuItemW(hmenu, indexMenu, TRUE, &mii);
+
+        return MAKE_HRESULT(SEVERITY_SUCCESS, 0, added + 1);
+    }
+
+    HRESULT STDMETHODCALLTYPE InvokeCommand(CMINVOKECOMMANDINFO* info) override {
+        if (!info || HIWORD(info->lpVerb) != 0) return E_INVALIDARG;
+        UINT idx = LOWORD(info->lpVerb);
+        if (idx >= viewers_.size() || files_.empty()) return E_INVALIDARG;
+
+        std::wstring cmd = L"\"" + viewers_[idx] + L"\"";
+        for (const auto& f : files_) {
+            cmd += L" \"" + f + L"\"";
+        }
+        std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
+        cmdBuf.push_back(L'\0');
+
+        STARTUPINFOW si{ sizeof(si) };
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            return S_OK;
+        }
+        return E_FAIL;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetCommandString(UINT_PTR idCmd, UINT uType, UINT*, CHAR* pszName, UINT cchMax) override {
+        if (uType == GCS_HELPTEXTW && pszName && cchMax > 0 && idCmd < viewers_.size()) {
+            std::wstring help = L"Open with " + ExeDisplayName(viewers_[idCmd]);
+            wcsncpy_s(reinterpret_cast<wchar_t*>(pszName), cchMax, help.c_str(), _TRUNCATE);
+            return S_OK;
+        }
+        return E_NOTIMPL;
+    }
+};
+
+class InfoTipProvider final : public IPersistFile, public IQueryInfo {
+    long refs_ = 1;
+    std::wstring file_;
+
+public:
+    InfoTipProvider() { InterlockedIncrement(&g_objects); }
+    ~InfoTipProvider() { InterlockedDecrement(&g_objects); }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** object) override {
+        if (!object) return E_POINTER;
+        *object = nullptr;
+        if (iid == IID_PewViewUnknown || iid == IID_IPersistFile || iid == IID_IPersist)
+            *object = static_cast<IPersistFile*>(this);
+        else if (iid == IID_IQueryInfo)
+            *object = static_cast<IQueryInfo*>(this);
+        else
+            return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)InterlockedIncrement(&refs_); }
+    ULONG STDMETHODCALLTYPE Release() override {
+        long refs = InterlockedDecrement(&refs_);
+        if (!refs) delete this;
+        return (ULONG)refs;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetClassID(CLSID* pClassID) override {
+        if (!pClassID) return E_POINTER;
+        *pClassID = CLSID_PewViewInfoTip;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE IsDirty() override { return S_FALSE; }
+    HRESULT STDMETHODCALLTYPE Load(LPCOLESTR pszFileName, DWORD) override {
+        if (!pszFileName) return E_INVALIDARG;
+        file_ = pszFileName;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Save(LPCOLESTR, BOOL) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SaveCompleted(LPCOLESTR) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetCurFile(LPOLESTR*) override { return E_NOTIMPL; }
+
+    HRESULT STDMETHODCALLTYPE GetInfoFlags(DWORD* pdwFlags) override {
+        if (pdwFlags) *pdwFlags = 0;
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetInfoTip(DWORD, PWSTR* ppwszTip) override {
+        if (!ppwszTip || file_.empty()) return E_INVALIDARG;
+        *ppwszTip = nullptr;
+
+        std::wstring tip;
+        PewFileKind kind = DetectFileKind(file_);
+        if (kind == PewFileKind::Pdf) {
+            int pages = GetPdfPageCountNative(g_module, file_);
+            tip = pages > 0
+                ? (L"PDF Document \u2022 " + std::to_wstring(pages) + (pages == 1 ? L" page" : L" pages"))
+                : L"PDF Document";
+        } else if (kind == PewFileKind::ImageFast || kind == PewFileKind::ImageMagick) {
+            UINT w = 0, h = 0;
+            std::wstring ext = GetFileExtensionLower(file_);
+            bool gotDims = (ext == L".qoi") ? GetQoiDimensionsNative(file_, w, h)
+                : ((ext == L".tga") ? GetTgaDimensionsNative(file_, w, h)
+                : GetImageDimensionsWicNative(file_, w, h));
+            if (!ext.empty() && ext[0] == L'.') ext = ext.substr(1);
+            for (auto& c : ext) c = static_cast<wchar_t>(towupper(c));
+            if (gotDims) {
+                tip = ext + L" Image \u2022 " + std::to_wstring(w) + L"\u00D7" + std::to_wstring(h);
+            } else {
+                tip = ext + L" Image";
+            }
+        } else if (IsCodeFileKind(kind)) {
+            bool truncated = false;
+            int lines = CountFileLinesFast(file_, &truncated);
+            std::wstring ext = GetFileExtensionLower(file_);
+            if (!ext.empty() && ext[0] == L'.') ext = ext.substr(1);
+            for (auto& c : ext) c = static_cast<wchar_t>(towupper(c));
+            if (lines > 0) {
+                tip = ext + L" \u2022 " + std::to_wstring(lines) + L" lines";
+            } else if (truncated) {
+                tip = ext + L" (>10 MB)";
+            } else {
+                tip = ext;
+            }
+        }
+
+        if (tip.empty()) return E_FAIL;
+        size_t bytes = (tip.size() + 1) * sizeof(wchar_t);
+        PWSTR mem = static_cast<PWSTR>(CoTaskMemAlloc(bytes));
+        if (!mem) return E_OUTOFMEMORY;
+        std::memcpy(mem, tip.c_str(), bytes);
+        *ppwszTip = mem;
+        return S_OK;
+    }
+};
+
+enum class PewClassKind { Thumbnail, ContextMenu, InfoTip };
+
 class ClassFactory final : public IClassFactory {
     long refs_ = 1;
+    PewClassKind kind_;
 public:
+    explicit ClassFactory(PewClassKind kind) : kind_(kind) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** object) override {
         if (!object) return E_POINTER;
         *object = nullptr;
@@ -469,6 +743,18 @@ public:
     }
     HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* outer, REFIID iid, void** object) override {
         if (outer) return CLASS_E_NOAGGREGATION;
+        if (kind_ == PewClassKind::ContextMenu) {
+            auto* obj = new ContextMenuProvider();
+            HRESULT hr = obj->QueryInterface(iid, object);
+            obj->Release();
+            return hr;
+        }
+        if (kind_ == PewClassKind::InfoTip) {
+            auto* obj = new InfoTipProvider();
+            HRESULT hr = obj->QueryInterface(iid, object);
+            obj->Release();
+            return hr;
+        }
         auto provider = new ThumbnailProvider();
         HRESULT result = provider->QueryInterface(iid, object);
         provider->Release();
@@ -482,8 +768,13 @@ public:
 };
 
 extern "C" HRESULT __declspec(dllexport) WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void** object) {
-    if (clsid != CLSID_PewViewThumbnail) return CLASS_E_CLASSNOTAVAILABLE;
-    auto factory = new ClassFactory();
+    PewClassKind kind;
+    if (clsid == CLSID_PewViewThumbnail) kind = PewClassKind::Thumbnail;
+    else if (clsid == CLSID_PewViewContextMenu) kind = PewClassKind::ContextMenu;
+    else if (clsid == CLSID_PewViewInfoTip) kind = PewClassKind::InfoTip;
+    else return CLASS_E_CLASSNOTAVAILABLE;
+
+    auto factory = new ClassFactory(kind);
     HRESULT result = factory->QueryInterface(iid, object);
     factory->Release();
     return result;

@@ -18,15 +18,46 @@ enum class PewFileKind {
     Xml = 2,
     Html = 3,
     ImageFast = 4,   // PNG, JPG, BMP, GIF, TIFF (WIC in-process)
-    ImageMagick = 5  // WEBP, JXL, AVIF, HEIC, SVG, QOI, PSD, EXR, HDR, TGA, DDS, ICO, etc.
+    ImageMagick = 5, // WEBP, JXL, AVIF, HEIC, SVG, QOI, PSD, EXR, HDR, TGA, DDS, ICO, etc.
+    Json = 6,
+    Yaml = 7,
+    Toml = 8,
+    Markdown = 9,
+    Css = 10,
+    JavaScript = 11
 };
+
+enum class PdfBadgeStyle {
+    TopRightPill = 0,
+    BottomRightPill = 1,
+    BorderOnly = 2
+};
+
+inline bool IsCodeFileKind(PewFileKind kind) {
+    return kind == PewFileKind::Xml || kind == PewFileKind::Html
+        || kind == PewFileKind::Json || kind == PewFileKind::Yaml
+        || kind == PewFileKind::Toml || kind == PewFileKind::Markdown
+        || kind == PewFileKind::Css || kind == PewFileKind::JavaScript;
+}
 
 struct PewSettings {
     std::wstring pdfViewer;
     std::wstring xmlViewer;
     std::wstring htmlViewer;
+    std::wstring codeViewer;
     std::wstring imageViewer;
+    std::wstring vectorImageViewer;
+    std::wstring webImageViewer;
+    std::wstring modernImageViewer;
+    std::vector<std::pair<std::wstring, std::wstring>> imageExtensionViewers;
+    std::vector<std::pair<std::wstring, std::vector<std::wstring>>> additionalViewers;
     bool htmlRenderedMode = false;
+    PdfBadgeStyle pdfBadgeStyle = PdfBadgeStyle::TopRightPill;
+    bool enablePdfThumbnails = true;
+    bool enableXmlThumbnails = true;
+    bool enableHtmlThumbnails = true;
+    bool enableCodeThumbnails = true;
+    bool enableImageThumbnails = true;
 };
 
 inline std::wstring Utf8ToWide(const std::string& utf8) {
@@ -97,6 +128,144 @@ inline std::string ExtractJsonStringValue(const std::string& json, const std::st
     return out;
 }
 
+inline std::vector<std::pair<std::wstring, std::wstring>> ExtractJsonStringMap(const std::string& json, const std::string& key) {
+    std::vector<std::pair<std::wstring, std::wstring>> result;
+    std::string needle = "\"" + key + "\"";
+    auto keyPos = json.find(needle);
+    if (keyPos == std::string::npos) return result;
+    auto braceOpen = json.find('{', keyPos + needle.size());
+    if (braceOpen == std::string::npos) return result;
+
+    size_t pos = braceOpen + 1;
+    while (pos < json.size()) {
+        while (pos < json.size() && (std::isspace(static_cast<unsigned char>(json[pos])) || json[pos] == ',')) ++pos;
+        if (pos >= json.size() || json[pos] == '}') break;
+        if (json[pos] != '"') break;
+
+        size_t kStart = pos + 1;
+        size_t kEnd = json.find('"', kStart);
+        if (kEnd == std::string::npos) break;
+        std::string mapKey = json.substr(kStart, kEnd - kStart);
+        auto colon = json.find(':', kEnd + 1);
+        if (colon == std::string::npos) break;
+
+        pos = colon + 1;
+        while (pos < json.size() && std::isspace(static_cast<unsigned char>(json[pos]))) ++pos;
+        if (pos >= json.size() || json[pos] != '"') break;
+
+        std::string val;
+        size_t i = pos + 1;
+        for (; i < json.size(); ++i) {
+            char c = json[i];
+            if (c == '"') break;
+            if (c == '\\' && i + 1 < json.size()) {
+                char next = json[i + 1];
+                if (next == '\\' || next == '"' || next == '/') { val.push_back(next); ++i; continue; }
+                if (next == 'n') { val.push_back('\n'); ++i; continue; }
+                if (next == 'r') { val.push_back('\r'); ++i; continue; }
+                if (next == 't') { val.push_back('\t'); ++i; continue; }
+            }
+            val.push_back(c);
+        }
+        pos = i + 1;
+        if (!mapKey.empty() && !val.empty()) {
+            std::wstring wKey = ToLowerCopy(Utf8ToWide(mapKey));
+            if (wKey.front() != L'.') wKey = L"." + wKey;
+            result.emplace_back(std::move(wKey), Utf8ToWide(val));
+        }
+    }
+    return result;
+}
+
+inline std::wstring ResolveImageViewer(const PewSettings& settings, const std::wstring& filePath) {
+    std::wstring ext = GetFileExtensionLower(filePath);
+    if (!ext.empty()) {
+        for (const auto& pair : settings.imageExtensionViewers) {
+            if (pair.first == ext && !pair.second.empty()) {
+                return pair.second;
+            }
+        }
+    }
+
+    if (ext == L".svg" || ext == L".svgz") {
+        if (!settings.vectorImageViewer.empty()) return settings.vectorImageViewer;
+    } else if (ext == L".webp" || ext == L".gif") {
+        if (!settings.webImageViewer.empty()) return settings.webImageViewer;
+    } else if (ext == L".jxl" || ext == L".avif" || ext == L".heic" || ext == L".heif"
+               || ext == L".exr" || ext == L".hdr" || ext == L".dds") {
+        if (!settings.modernImageViewer.empty()) return settings.modernImageViewer;
+    }
+
+    if (!settings.imageViewer.empty()) return settings.imageViewer;
+    return settings.pdfViewer;
+}
+
+inline std::vector<std::pair<std::wstring, std::vector<std::wstring>>> ExtractJsonStringListMap(const std::string& json, const std::string& key) {
+    std::vector<std::pair<std::wstring, std::vector<std::wstring>>> result;
+    std::string needle = "\"" + key + "\"";
+    auto keyPos = json.find(needle);
+    if (keyPos == std::string::npos) return result;
+    auto braceOpen = json.find('{', keyPos + needle.size());
+    if (braceOpen == std::string::npos) return result;
+
+    size_t pos = braceOpen + 1;
+    while (pos < json.size()) {
+        while (pos < json.size() && (std::isspace(static_cast<unsigned char>(json[pos])) || json[pos] == ',')) ++pos;
+        if (pos >= json.size() || json[pos] == '}') break;
+        if (json[pos] != '"') break;
+
+        size_t kStart = pos + 1;
+        size_t kEnd = json.find('"', kStart);
+        if (kEnd == std::string::npos) break;
+        std::string mapKey = json.substr(kStart, kEnd - kStart);
+        auto bracketOpen = json.find('[', kEnd + 1);
+        if (bracketOpen == std::string::npos) break;
+
+        std::vector<std::wstring> items;
+        pos = bracketOpen + 1;
+        while (pos < json.size()) {
+            while (pos < json.size() && (std::isspace(static_cast<unsigned char>(json[pos])) || json[pos] == ',')) ++pos;
+            if (pos >= json.size() || json[pos] == ']') { ++pos; break; }
+            if (json[pos] != '"') break;
+
+            std::string val;
+            size_t i = pos + 1;
+            for (; i < json.size(); ++i) {
+                char c = json[i];
+                if (c == '"') break;
+                if (c == '\\' && i + 1 < json.size()) {
+                    char next = json[i + 1];
+                    if (next == '\\' || next == '"' || next == '/') { val.push_back(next); ++i; continue; }
+                    if (next == 'n') { val.push_back('\n'); ++i; continue; }
+                    if (next == 'r') { val.push_back('\r'); ++i; continue; }
+                    if (next == 't') { val.push_back('\t'); ++i; continue; }
+                }
+                val.push_back(c);
+            }
+            pos = i + 1;
+            if (!val.empty()) items.push_back(Utf8ToWide(val));
+        }
+
+        if (!mapKey.empty() && !items.empty()) {
+            result.emplace_back(ToLowerCopy(Utf8ToWide(mapKey)), std::move(items));
+        }
+    }
+    return result;
+}
+
+inline bool ExtractJsonBoolValue(const std::string& json, const std::string& key, bool defaultValue) {
+    std::string needle = "\"" + key + "\"";
+    auto keyPos = json.find(needle);
+    if (keyPos == std::string::npos) return defaultValue;
+    auto colon = json.find(':', keyPos + needle.size());
+    if (colon == std::string::npos) return defaultValue;
+    size_t pos = colon + 1;
+    while (pos < json.size() && std::isspace(static_cast<unsigned char>(json[pos]))) ++pos;
+    if (json.compare(pos, 4, "true") == 0) return true;
+    if (json.compare(pos, 5, "false") == 0) return false;
+    return defaultValue;
+}
+
 inline PewSettings LoadPewSettings() {
     PewSettings settings;
     wchar_t localAppData[MAX_PATH]{};
@@ -128,10 +297,72 @@ inline PewSettings LoadPewSettings() {
     settings.pdfViewer = Utf8ToWide(ExtractJsonStringValue(json, "ExecutablePath"));
     settings.xmlViewer = Utf8ToWide(ExtractJsonStringValue(json, "XmlExecutablePath"));
     settings.htmlViewer = Utf8ToWide(ExtractJsonStringValue(json, "HtmlExecutablePath"));
+    settings.codeViewer = Utf8ToWide(ExtractJsonStringValue(json, "CodeExecutablePath"));
     settings.imageViewer = Utf8ToWide(ExtractJsonStringValue(json, "ImageExecutablePath"));
+    settings.vectorImageViewer = Utf8ToWide(ExtractJsonStringValue(json, "VectorImageExecutablePath"));
+    settings.webImageViewer = Utf8ToWide(ExtractJsonStringValue(json, "WebImageExecutablePath"));
+    settings.modernImageViewer = Utf8ToWide(ExtractJsonStringValue(json, "ModernImageExecutablePath"));
+    settings.imageExtensionViewers = ExtractJsonStringMap(json, "ImageExtensionViewers");
+    settings.additionalViewers = ExtractJsonStringListMap(json, "AdditionalViewers");
     auto htmlMode = ToLowerAscii(ExtractJsonStringValue(json, "HtmlPreviewMode"));
     settings.htmlRenderedMode = (htmlMode == "renderedpage" || htmlMode == "1");
+    auto badgeMode = ToLowerAscii(ExtractJsonStringValue(json, "PdfBadgeStyle"));
+    if (badgeMode == "bottomrightpill" || badgeMode == "1") settings.pdfBadgeStyle = PdfBadgeStyle::BottomRightPill;
+    else if (badgeMode == "borderonly" || badgeMode == "2") settings.pdfBadgeStyle = PdfBadgeStyle::BorderOnly;
+    else settings.pdfBadgeStyle = PdfBadgeStyle::TopRightPill;
+    settings.enablePdfThumbnails = ExtractJsonBoolValue(json, "EnablePdfThumbnails", true);
+    settings.enableXmlThumbnails = ExtractJsonBoolValue(json, "EnableXmlThumbnails", true);
+    settings.enableHtmlThumbnails = ExtractJsonBoolValue(json, "EnableHtmlThumbnails", true);
+    settings.enableCodeThumbnails = ExtractJsonBoolValue(json, "EnableCodeThumbnails", true);
+    settings.enableImageThumbnails = ExtractJsonBoolValue(json, "EnableImageThumbnails", true);
     return settings;
+}
+
+inline PewSettings LoadPewSettingsCached() {
+    static SRWLOCK lock = SRWLOCK_INIT;
+    static PewSettings cached;
+    static bool hasCached = false;
+    static FILETIME cachedMtime{};
+    static DWORD cachedSize = 0;
+
+    wchar_t localAppData[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", localAppData, ARRAYSIZE(localAppData))) {
+        return {};
+    }
+    std::wstring path = std::wstring(localAppData) + L"\\PewView\\settings.json";
+    WIN32_FILE_ATTRIBUTE_DATA attr{};
+    bool exists = GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attr) != FALSE;
+
+    AcquireSRWLockShared(&lock);
+    if (hasCached) {
+        if (!exists && cachedSize == 0 && cachedMtime.dwLowDateTime == 0 && cachedMtime.dwHighDateTime == 0) {
+            PewSettings copy = cached;
+            ReleaseSRWLockShared(&lock);
+            return copy;
+        }
+        if (exists && attr.nFileSizeLow == cachedSize
+            && attr.ftLastWriteTime.dwLowDateTime == cachedMtime.dwLowDateTime
+            && attr.ftLastWriteTime.dwHighDateTime == cachedMtime.dwHighDateTime) {
+            PewSettings copy = cached;
+            ReleaseSRWLockShared(&lock);
+            return copy;
+        }
+    }
+    ReleaseSRWLockShared(&lock);
+
+    PewSettings fresh = LoadPewSettings();
+    AcquireSRWLockExclusive(&lock);
+    cached = fresh;
+    hasCached = true;
+    if (exists) {
+        cachedMtime = attr.ftLastWriteTime;
+        cachedSize = attr.nFileSizeLow;
+    } else {
+        cachedMtime = FILETIME{};
+        cachedSize = 0;
+    }
+    ReleaseSRWLockExclusive(&lock);
+    return fresh;
 }
 
 inline bool ReadFilePrefixBytes(const std::wstring& path, std::vector<uint8_t>& out, size_t maxBytes) {
@@ -155,6 +386,12 @@ inline PewFileKind DetectFileKind(const std::wstring& path) {
     if (ext == L".pdf") return PewFileKind::Pdf;
     if (ext == L".xml") return PewFileKind::Xml;
     if (ext == L".html" || ext == L".htm") return PewFileKind::Html;
+    if (ext == L".json" || ext == L".jsonc") return PewFileKind::Json;
+    if (ext == L".yaml" || ext == L".yml") return PewFileKind::Yaml;
+    if (ext == L".toml") return PewFileKind::Toml;
+    if (ext == L".md" || ext == L".markdown") return PewFileKind::Markdown;
+    if (ext == L".css") return PewFileKind::Css;
+    if (ext == L".js" || ext == L".mjs" || ext == L".cjs") return PewFileKind::JavaScript;
 
     if (ext == L".png" || ext == L".jpg" || ext == L".jpeg" || ext == L".jpe" || ext == L".jfif"
         || ext == L".bmp" || ext == L".dib" || ext == L".gif" || ext == L".tif" || ext == L".tiff") {
@@ -222,6 +459,77 @@ inline PewFileKind DetectFileKind(const std::wstring& path) {
     if (trimmed.rfind("<?xml", 0) == 0 || (!trimmed.empty() && trimmed[0] == '<')) return PewFileKind::Xml;
 
     return PewFileKind::Unknown;
+}
+
+inline std::wstring GetRoutingKey(const std::wstring& filePath) {
+    auto kind = DetectFileKind(filePath);
+    switch (kind) {
+    case PewFileKind::Pdf: return L"pdf";
+    case PewFileKind::Xml: return L"xml";
+    case PewFileKind::Html: return L"html";
+    case PewFileKind::Json:
+    case PewFileKind::Yaml:
+    case PewFileKind::Toml:
+    case PewFileKind::Markdown:
+    case PewFileKind::Css:
+    case PewFileKind::JavaScript:
+        return L"code";
+    case PewFileKind::ImageFast:
+    case PewFileKind::ImageMagick: {
+        auto ext = GetFileExtensionLower(filePath);
+        if (ext == L".svg" || ext == L".svgz") return L"image.vector";
+        if (ext == L".webp" || ext == L".gif") return L"image.web";
+        if (ext == L".jxl" || ext == L".avif" || ext == L".heic" || ext == L".heif"
+            || ext == L".exr" || ext == L".hdr" || ext == L".dds") return L"image.modern";
+        return L"image.raster";
+    }
+    default: return L"pdf";
+    }
+}
+
+inline std::vector<std::wstring> ResolveAllViewers(const PewSettings& settings, const std::wstring& filePath) {
+    std::vector<std::wstring> list;
+    auto addUnique = [&](const std::wstring& p) {
+        if (p.empty()) return;
+        for (const auto& existing : list) {
+            if (_wcsicmp(existing.c_str(), p.c_str()) == 0) return;
+        }
+        list.push_back(p);
+    };
+
+    auto kind = DetectFileKind(filePath);
+    switch (kind) {
+    case PewFileKind::Xml:
+        addUnique(settings.xmlViewer);
+        break;
+    case PewFileKind::Html:
+        addUnique(!settings.htmlViewer.empty() ? settings.htmlViewer : settings.pdfViewer);
+        break;
+    case PewFileKind::Json:
+    case PewFileKind::Yaml:
+    case PewFileKind::Toml:
+    case PewFileKind::Markdown:
+    case PewFileKind::Css:
+    case PewFileKind::JavaScript:
+        addUnique(!settings.codeViewer.empty() ? settings.codeViewer : settings.xmlViewer);
+        break;
+    case PewFileKind::ImageFast:
+    case PewFileKind::ImageMagick:
+        addUnique(ResolveImageViewer(settings, filePath));
+        break;
+    default:
+        addUnique(settings.pdfViewer);
+        break;
+    }
+
+    auto ext = GetFileExtensionLower(filePath);
+    auto routingKey = GetRoutingKey(filePath);
+    for (const auto& pair : settings.additionalViewers) {
+        if ((!ext.empty() && pair.first == ext) || pair.first == routingKey) {
+            for (const auto& p : pair.second) addUnique(p);
+        }
+    }
+    return list;
 }
 
 inline HBITMAP CreateTopDownDib(int width, int height, void** bitsOut) {

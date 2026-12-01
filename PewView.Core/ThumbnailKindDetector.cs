@@ -8,11 +8,65 @@ public enum SupportedThumbnailKind
     Pdf = 1,
     Xml = 2,
     Html = 3,
-    Image = 4
+    Image = 4,
+    Json = 5,
+    Yaml = 6,
+    Toml = 7,
+    Markdown = 8,
+    Css = 9,
+    JavaScript = 10
+}
+
+public enum ImageCategory
+{
+    Raster = 0,
+    Vector = 1,
+    WebAnimated = 2,
+    ModernHdr = 3
 }
 
 public static class ThumbnailKindDetector
 {
+    public static readonly IReadOnlySet<string> VectorImageExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ".svg", ".svgz"
+    };
+
+    public static readonly IReadOnlySet<string> WebAnimatedImageExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ".webp", ".gif"
+    };
+
+    public static readonly IReadOnlySet<string> ModernHdrImageExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ".jxl", ".avif", ".heic", ".heif", ".exr", ".hdr", ".dds"
+    };
+
+    public static ImageCategory DetectImageCategory(string filePath)
+    {
+        var extension = Path.GetExtension(filePath);
+        if (string.IsNullOrEmpty(extension))
+        {
+            return ImageCategory.Raster;
+        }
+
+        if (VectorImageExtensions.Contains(extension))
+        {
+            return ImageCategory.Vector;
+        }
+
+        if (WebAnimatedImageExtensions.Contains(extension))
+        {
+            return ImageCategory.WebAnimated;
+        }
+
+        if (ModernHdrImageExtensions.Contains(extension))
+        {
+            return ImageCategory.ModernHdr;
+        }
+
+        return ImageCategory.Raster;
+    }
     public static readonly IReadOnlySet<string> SupportedImageExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         ".png", ".jpg", ".jpeg", ".jpe", ".jfif",
@@ -45,12 +99,67 @@ public static class ThumbnailKindDetector
             return SupportedThumbnailKind.Html;
         }
 
+        if (string.Equals(extension, ".json", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(extension, ".jsonc", StringComparison.OrdinalIgnoreCase))
+        {
+            return SupportedThumbnailKind.Json;
+        }
+
+        if (string.Equals(extension, ".yaml", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(extension, ".yml", StringComparison.OrdinalIgnoreCase))
+        {
+            return SupportedThumbnailKind.Yaml;
+        }
+
+        if (string.Equals(extension, ".toml", StringComparison.OrdinalIgnoreCase))
+        {
+            return SupportedThumbnailKind.Toml;
+        }
+
+        if (string.Equals(extension, ".md", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(extension, ".markdown", StringComparison.OrdinalIgnoreCase))
+        {
+            return SupportedThumbnailKind.Markdown;
+        }
+
+        if (string.Equals(extension, ".css", StringComparison.OrdinalIgnoreCase))
+        {
+            return SupportedThumbnailKind.Css;
+        }
+
+        if (string.Equals(extension, ".js", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(extension, ".mjs", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(extension, ".cjs", StringComparison.OrdinalIgnoreCase))
+        {
+            return SupportedThumbnailKind.JavaScript;
+        }
+
         if (!string.IsNullOrEmpty(extension) && SupportedImageExtensions.Contains(extension))
         {
             return SupportedThumbnailKind.Image;
         }
 
         return DetectFromFileContent(filePath);
+    }
+
+    public static string GetRoutingKey(string filePath)
+    {
+        return Detect(filePath) switch
+        {
+            SupportedThumbnailKind.Pdf => "pdf",
+            SupportedThumbnailKind.Xml => "xml",
+            SupportedThumbnailKind.Html => "html",
+            SupportedThumbnailKind.Json or SupportedThumbnailKind.Yaml or SupportedThumbnailKind.Toml
+                or SupportedThumbnailKind.Markdown or SupportedThumbnailKind.Css or SupportedThumbnailKind.JavaScript => "code",
+            SupportedThumbnailKind.Image => DetectImageCategory(filePath) switch
+            {
+                ImageCategory.Vector => "image.vector",
+                ImageCategory.WebAnimated => "image.web",
+                ImageCategory.ModernHdr => "image.modern",
+                _ => "image.raster"
+            },
+            _ => "pdf"
+        };
     }
 
     public static SupportedThumbnailKind DetectFromFileContent(string filePath)

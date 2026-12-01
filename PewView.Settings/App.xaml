@@ -3,15 +3,20 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              StartupUri="MainWindow.xaml">
     <Application.Resources>
+        <SolidColorBrush x:Key="PageBg" Color="#F7F8FC"/>
+        <SolidColorBrush x:Key="CardBg" Color="#FFFFFF"/>
+        <SolidColorBrush x:Key="CardBorder" Color="#E2E8F0"/>
         <SolidColorBrush x:Key="Ink" Color="#182230"/>
         <SolidColorBrush x:Key="Muted" Color="#64748B"/>
         <SolidColorBrush x:Key="Accent" Color="#5B5CE2"/>
+        <SolidColorBrush x:Key="SecondaryBtnBg" Color="#E8EAFD"/>
+        <SolidColorBrush x:Key="SecondaryBtnFg" Color="#30319C"/>
         <Style TargetType="Button">
             <Setter Property="FontSize" Value="14"/>
             <Setter Property="Padding" Value="18,10"/>
             <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Background" Value="#E8EAFD"/>
-            <Setter Property="Foreground" Value="#30319C"/>
+            <Setter Property="Background" Value="{DynamicResource SecondaryBtnBg}"/>
+            <Setter Property="Foreground" Value="{DynamicResource SecondaryBtnFg}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
