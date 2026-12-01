@@ -134,3 +134,12 @@ Logs are written to `pewview-native.log` beside `PewView.NativeShell.dll`.
 - Ships the 64-bit `pdfium.dll` build (x64 Windows only).
 - Password-protected or malformed PDFs fall back to the standard Explorer file icon.
 - Windows may continue displaying cached thumbnails until Explorer is refreshed (`PewView > Refresh thumbnails`).
+
+---
+
+## License
+
+PewView is licensed under the **GNU General Public License v2.0** (`GPL-2.0-only`) — the same copyleft license used by the Linux kernel. See [LICENSE](LICENSE) for the full text.
+
+Under GPLv2, anyone may use, modify, and redistribute this software, provided they preserve copyright notices and make the full source code of any distributed modifications or derivative works available under the same GPLv2 license.
+
