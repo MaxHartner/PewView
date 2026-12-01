@@ -4,13 +4,13 @@ using System.Windows;
 
 if (args.Length != 1)
 {
-    MessageBox.Show("PewView Launcher expects one PDF file path.", "PewView", MessageBoxButton.OK, MessageBoxImage.Error);
+    MessageBox.Show("PewView Launcher expects one file path.", "PewView", MessageBoxButton.OK, MessageBoxImage.Error);
     return 2;
 }
 
 try
 {
-    new PdfOpenService().Open(args[0], new JsonConfigurationStore().Load());
+    new FileOpenService().Open(args[0], new JsonConfigurationStore().Load());
     return 0;
 }
 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or FileNotFoundException)

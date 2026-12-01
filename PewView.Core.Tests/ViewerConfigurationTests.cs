@@ -12,11 +12,33 @@ public sealed class ViewerConfigurationTests
         {
             var path = Path.Combine(directory.FullName, "settings.json");
             var store = new JsonConfigurationStore(path);
-            var expected = new ViewerConfiguration(@"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe");
+            var expected = new ViewerConfiguration(
+                @"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+                @"C:\Windows\System32\notepad.exe");
 
             store.Save(expected);
 
             Assert.Equal(expected, store.Load());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LoadRemainsCompatibleWithLegacyPdfOnlySettings()
+    {
+        var directory = Directory.CreateTempSubdirectory("pewview-legacy-tests");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "settings.json");
+            File.WriteAllText(path, """{ "ExecutablePath": "C:\\Apps\\brave.exe" }""");
+
+            var loaded = new JsonConfigurationStore(path).Load();
+
+            Assert.Equal(@"C:\Apps\brave.exe", loaded.ExecutablePath);
+            Assert.Null(loaded.XmlExecutablePath);
         }
         finally
         {

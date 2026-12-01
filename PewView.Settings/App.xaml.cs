@@ -15,7 +15,7 @@ public partial class App : Application
         {
             try
             {
-                new PdfOpenService().Open(e.Args[0], new JsonConfigurationStore().Load());
+                new FileOpenService().Open(e.Args[0], new JsonConfigurationStore().Load());
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or FileNotFoundException)
             {

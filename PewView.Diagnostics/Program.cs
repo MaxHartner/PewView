@@ -1,8 +1,10 @@
+using PewView.Core;
 using PewView.Diagnostics;
+using System.Drawing;
 
 if (args.Length is < 2 or > 4)
 {
-    Console.Error.WriteLine("Usage: PewView.Diagnostics.exe <input.pdf> <output.png> [--size <pixels>]");
+    Console.Error.WriteLine("Usage: PewView.Diagnostics.exe <input.pdf|input.xml> <output.png> [--size <pixels>]");
     return 2;
 }
 
@@ -15,9 +17,16 @@ try
         size = parsedSize;
     }
 
-    using var image = new PdfThumbnailRenderer().Render(args[0], size);
-    image.Save(args[1], System.Drawing.Imaging.ImageFormat.Png);
+    var inputPath = args[0];
+    var kind = ThumbnailKindDetector.Detect(inputPath);
+    using Bitmap image = kind switch
+    {
+        SupportedThumbnailKind.Pdf => new PdfThumbnailRenderer().Render(inputPath, size),
+        SupportedThumbnailKind.Xml => new XmlThumbnailRenderer().Render(inputPath, size),
+        _ => throw new NotSupportedException($"Unsupported file type for thumbnail rendering: {Path.GetExtension(inputPath)}")
+    };
 
+    image.Save(args[1], System.Drawing.Imaging.ImageFormat.Png);
     Console.WriteLine($"Rendered thumbnail: {args[1]}");
     return 0;
 }

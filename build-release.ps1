@@ -3,6 +3,7 @@ $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $nativeSource = Join-Path $root "PewView.NativeShell"
 $nativeBuild = Join-Path $nativeSource "build"
 $stage = Join-Path $root "release\payload"
+$iconsStage = Join-Path $stage "icons"
 $installerOutput = Join-Path $root "release\installer"
 
 cmake -S $nativeSource -B $nativeBuild -G "MinGW Makefiles"
@@ -13,6 +14,7 @@ if ($LASTEXITCODE -ne 0) { throw "Building PewView.NativeShell failed." }
 
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
+New-Item -ItemType Directory -Path $iconsStage -Force | Out-Null
 
 foreach ($project in @("PewView.Settings", "PewView.Launcher", "PewView.Diagnostics")) {
     dotnet publish (Join-Path $root "$project\$project.csproj") `
@@ -22,6 +24,9 @@ foreach ($project in @("PewView.Settings", "PewView.Launcher", "PewView.Diagnost
 
 Copy-Item (Join-Path $nativeBuild "PewView.NativeShell.dll") $stage -Force
 Copy-Item (Join-Path $nativeBuild "PewView.NativeSetup.exe") $stage -Force
+Copy-Item (Join-Path $root "PewView.Settings\Assets\pewview-pdf.ico") $iconsStage -Force
+Copy-Item (Join-Path $root "PewView.Settings\Assets\pewview-xml.ico") $iconsStage -Force
+
 Compress-Archive -Path (Join-Path $stage "*") `
     -DestinationPath (Join-Path $root "release\PewViewPayload.zip") -Force
 

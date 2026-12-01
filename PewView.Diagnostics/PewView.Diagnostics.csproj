@@ -1,5 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <ProjectReference Include="..\PewView.Core\PewView.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="PdfiumViewer" Version="2.13.0" />
     <PackageReference Include="PdfiumViewer.Native.x86_64.v8-xfa" Version="2018.4.8.256" GeneratePathProperty="true" />
     <PackageReference Include="System.Drawing.Common" Version="8.0.20" />

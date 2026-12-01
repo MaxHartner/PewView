@@ -282,7 +282,7 @@ extern "C" HRESULT __declspec(dllexport) WINAPI DllRegisterServer() {
     wchar_t path[MAX_PATH];
     GetModuleFileNameW(g_module, path, MAX_PATH);
     auto base = std::wstring(L"Software\\Classes\\CLSID\\") + kClsidText;
-    auto result = SetString(HKEY_LOCAL_MACHINE, base, nullptr, L"PewView PDF Thumbnail Provider");
+    auto result = SetString(HKEY_LOCAL_MACHINE, base, nullptr, L"PewView Thumbnail Provider");
     if (FAILED(result)) return result;
     result = SetString(HKEY_LOCAL_MACHINE, base + L"\\InprocServer32", nullptr, path);
     if (FAILED(result)) return result;

@@ -5,7 +5,6 @@
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <string>
-#include <fstream>
 
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "shell32.lib")
@@ -14,47 +13,24 @@
 static const wchar_t* clsid = L"{C7C68C10-7D4D-4DF2-9E6B-6AB2A0DC7A02}";
 static const wchar_t* oldClsid = L"{C7C68C10-7D4D-4DF2-9E6B-6AB2A0DC7A01}";
 static const wchar_t* thumbnailId = L"{E357FCCD-A995-4576-B01F-234630154E96}";
-static const wchar_t* progId = L"PewView.Pdf";
+
+struct SupportedFileType {
+    const wchar_t* extension;
+    const wchar_t* progId;
+    const wchar_t* friendlyName;
+    const wchar_t* iconFileName;
+};
+
+static const SupportedFileType kSupportedTypes[] = {
+    { L".pdf", L"PewView.Pdf", L"PewView PDF", L"pewview-pdf.ico" },
+    { L".xml", L"PewView.Xml", L"PewView XML", L"pewview-xml.ico" }
+};
 
 static std::wstring Directory() {
     wchar_t path[MAX_PATH]{};
     GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
     PathRemoveFileSpecW(path);
     return path;
-}
-
-static std::wstring ConfiguredViewerPath() {
-    wchar_t localAppData[MAX_PATH]{};
-    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", localAppData, ARRAYSIZE(localAppData))) return {};
-    auto path = std::wstring(localAppData) + L"\\PewView\\settings.json";
-    int pathLength = WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, nullptr, 0, nullptr, nullptr);
-    if (pathLength <= 0) return {};
-    std::string utf8Path(pathLength, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, utf8Path.data(), pathLength, nullptr, nullptr);
-    utf8Path.pop_back();
-    std::ifstream file(utf8Path, std::ios::binary);
-    if (!file) return {};
-    std::string json((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    const std::string key = "\"ExecutablePath\"";
-    auto keyPosition = json.find(key);
-    auto colon = keyPosition == std::string::npos ? std::string::npos : json.find(':', keyPosition + key.size());
-    auto firstQuote = colon == std::string::npos ? std::string::npos : json.find('"', colon + 1);
-    if (firstQuote == std::string::npos) return {};
-    std::string value;
-    for (size_t i = firstQuote + 1; i < json.size(); ++i) {
-        if (json[i] == '"' && (i == 0 || json[i - 1] != '\\')) break;
-        if (json[i] == '\\' && i + 1 < json.size() && json[i + 1] == '\\') {
-            value.push_back('\\');
-            ++i;
-        } else {
-            value.push_back(json[i]);
-        }
-    }
-    int length = MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), nullptr, 0);
-    if (length <= 0) return {};
-    std::wstring result(length, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), result.data(), length);
-    return result;
 }
 
 static bool SetValue(HKEY root, const std::wstring& keyPath, const wchar_t* name, const std::wstring& value) {
@@ -69,72 +45,112 @@ static bool SetValue(HKEY root, const std::wstring& keyPath, const wchar_t* name
     return result == ERROR_SUCCESS;
 }
 
+static bool RegisterFileType(
+    const SupportedFileType& type,
+    const std::wstring& dir,
+    const std::wstring& launcher) {
+    auto extension = std::wstring(type.extension);
+    auto progId = std::wstring(type.progId);
+    auto iconPath = dir + L"\\icons\\" + type.iconFileName + L",0";
+
+    auto machineExtensionShellEx = std::wstring(L"Software\\Classes\\") + extension + L"\\ShellEx\\" + thumbnailId;
+    auto machineAssocShellEx = std::wstring(L"Software\\Classes\\SystemFileAssociations\\") + extension + L"\\ShellEx\\" + thumbnailId;
+    auto userExtensionShellEx = std::wstring(L"Software\\Classes\\") + extension + L"\\ShellEx\\" + thumbnailId;
+    auto userAssocShellEx = std::wstring(L"Software\\Classes\\SystemFileAssociations\\") + extension + L"\\ShellEx\\" + thumbnailId;
+    auto userAssocDefaultIcon = std::wstring(L"Software\\Classes\\SystemFileAssociations\\") + extension + L"\\DefaultIcon";
+    auto progIdKey = std::wstring(L"Software\\Classes\\") + progId;
+    auto progIdShellExKey = progIdKey + L"\\ShellEx\\" + thumbnailId;
+    auto openWithProgIdKey = std::wstring(L"Software\\Classes\\") + extension + L"\\OpenWithProgids";
+    auto capabilitiesAssociationsKey = std::wstring(L"Software\\PewView\\Capabilities\\FileAssociations");
+
+    RegDeleteTreeW(HKEY_CURRENT_USER, userExtensionShellEx.c_str());
+    RegDeleteTreeW(HKEY_CURRENT_USER, userAssocShellEx.c_str());
+
+    return SetValue(HKEY_LOCAL_MACHINE, machineExtensionShellEx, nullptr, clsid)
+        && SetValue(HKEY_LOCAL_MACHINE, machineAssocShellEx, nullptr, clsid)
+        && SetValue(HKEY_CURRENT_USER, userExtensionShellEx, nullptr, clsid)
+        && SetValue(HKEY_CURRENT_USER, userAssocShellEx, nullptr, clsid)
+        && SetValue(HKEY_CURRENT_USER, userAssocDefaultIcon, nullptr, iconPath)
+        && SetValue(HKEY_CURRENT_USER, progIdKey, nullptr, type.friendlyName)
+        && SetValue(HKEY_CURRENT_USER, progIdKey + L"\\DefaultIcon", nullptr, iconPath)
+        && SetValue(HKEY_CURRENT_USER, progIdKey + L"\\shell\\open\\command", nullptr, L"\"" + launcher + L"\" \"%1\"")
+        && SetValue(HKEY_CURRENT_USER, progIdShellExKey, nullptr, clsid)
+        && SetValue(HKEY_CURRENT_USER, openWithProgIdKey, progId.c_str(), L"")
+        && SetValue(HKEY_CURRENT_USER, capabilitiesAssociationsKey, extension.c_str(), progId)
+        && SetValue(HKEY_CURRENT_USER, std::wstring(L"Software\\Classes\\") + extension, nullptr, progId);
+}
+
+static void UnregisterFileType(const SupportedFileType& type) {
+    auto extension = std::wstring(type.extension);
+    auto progId = std::wstring(type.progId);
+
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, (std::wstring(L"Software\\Classes\\") + extension + L"\\ShellEx\\" + thumbnailId).c_str());
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, (std::wstring(L"Software\\Classes\\SystemFileAssociations\\") + extension + L"\\ShellEx\\" + thumbnailId).c_str());
+    RegDeleteTreeW(HKEY_CURRENT_USER, (std::wstring(L"Software\\Classes\\") + progId).c_str());
+    RegDeleteTreeW(HKEY_CURRENT_USER, (std::wstring(L"Software\\Classes\\") + extension + L"\\ShellEx\\" + thumbnailId).c_str());
+    RegDeleteTreeW(HKEY_CURRENT_USER, (std::wstring(L"Software\\Classes\\SystemFileAssociations\\") + extension + L"\\ShellEx\\" + thumbnailId).c_str());
+    RegDeleteTreeW(HKEY_CURRENT_USER, (std::wstring(L"Software\\Classes\\SystemFileAssociations\\") + extension + L"\\DefaultIcon").c_str());
+
+    HKEY openWithKey{};
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, (std::wstring(L"Software\\Classes\\") + extension + L"\\OpenWithProgids").c_str(),
+        0, KEY_SET_VALUE, &openWithKey) == ERROR_SUCCESS) {
+        RegDeleteValueW(openWithKey, progId.c_str());
+        RegCloseKey(openWithKey);
+    }
+}
+
 static bool RegisterProvider() {
-    auto dll = Directory() + L"\\PewView.NativeShell.dll";
-    auto launcher = Directory() + L"\\PewView.Launcher.exe";
-    auto viewer = ConfiguredViewerPath();
+    auto dir = Directory();
+    auto dll = dir + L"\\PewView.NativeShell.dll";
+    auto launcher = dir + L"\\PewView.Launcher.exe";
     auto launcherApplicationKey = std::wstring(L"Software\\Classes\\Applications\\PewView.Launcher.exe");
     auto clsidKey = std::wstring(L"Software\\Classes\\CLSID\\") + clsid;
     auto inprocKey = clsidKey + L"\\InprocServer32";
-    auto extensionKey = std::wstring(L"Software\\Classes\\.pdf\\ShellEx\\") + thumbnailId;
-    auto associationsKey = std::wstring(L"Software\\Classes\\SystemFileAssociations\\.pdf\\ShellEx\\") + thumbnailId;
-    auto progIdKey = std::wstring(L"Software\\Classes\\") + progId;
-    auto progIdShellExKey = progIdKey + L"\\ShellEx\\" + thumbnailId;
-    auto openWithProgIdKey = std::wstring(L"Software\\Classes\\.pdf\\OpenWithProgids");
     auto capabilitiesKey = std::wstring(L"Software\\PewView\\Capabilities");
-    auto userExtensionKey = std::wstring(L"Software\\Classes\\.pdf\\ShellEx\\") + thumbnailId;
-    auto userAssociationsKey = std::wstring(L"Software\\Classes\\SystemFileAssociations\\.pdf\\ShellEx\\") + thumbnailId;
+
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, (std::wstring(L"Software\\Classes\\CLSID\\") + oldClsid).c_str());
     RegDeleteTreeW(HKEY_CURRENT_USER, (std::wstring(L"Software\\Classes\\CLSID\\") + oldClsid).c_str());
-    RegDeleteTreeW(HKEY_CURRENT_USER, (std::wstring(L"Software\\Classes\\CLSID\\") + clsid).c_str());
-    RegDeleteTreeW(HKEY_CURRENT_USER, (std::wstring(L"Software\\Classes\\.pdf\\ShellEx\\") + thumbnailId).c_str());
-    RegDeleteTreeW(HKEY_CURRENT_USER, (std::wstring(L"Software\\Classes\\SystemFileAssociations\\.pdf\\ShellEx\\") + thumbnailId).c_str());
-    return SetValue(HKEY_LOCAL_MACHINE, clsidKey, nullptr, L"PewView PDF Thumbnail Provider")
+    RegDeleteTreeW(HKEY_CURRENT_USER, clsidKey.c_str());
+
+    bool ok = SetValue(HKEY_LOCAL_MACHINE, clsidKey, nullptr, L"PewView Thumbnail Provider")
         && SetValue(HKEY_LOCAL_MACHINE, inprocKey, nullptr, dll)
         && SetValue(HKEY_LOCAL_MACHINE, inprocKey, L"ThreadingModel", L"Both")
-        && SetValue(HKEY_LOCAL_MACHINE, extensionKey, nullptr, clsid)
-        && SetValue(HKEY_LOCAL_MACHINE, associationsKey, nullptr, clsid)
-        && SetValue(HKEY_CURRENT_USER, userExtensionKey, nullptr, clsid)
-        && SetValue(HKEY_CURRENT_USER, userAssociationsKey, nullptr, clsid)
-        && SetValue(HKEY_CURRENT_USER, std::wstring(L"Software\\Classes\\") + progId,
-            nullptr, L"PewView PDF")
-        && (viewer.empty() || SetValue(HKEY_CURRENT_USER, std::wstring(L"Software\\Classes\\") + progId +
-            L"\\DefaultIcon", nullptr, viewer + L",0"))
-        && (viewer.empty() || SetValue(HKEY_CURRENT_USER, launcherApplicationKey +
-            L"\\DefaultIcon", nullptr, viewer + L",0"))
-        && SetValue(HKEY_CURRENT_USER, launcherApplicationKey, nullptr, L"PewView PDF")
-        && SetValue(HKEY_CURRENT_USER, std::wstring(L"Software\\Classes\\") + progId +
-            L"\\shell\\open\\command", nullptr, L"\"" + launcher + L"\" \"%1\"")
-        && SetValue(HKEY_CURRENT_USER, progIdShellExKey, nullptr, clsid)
-        && SetValue(HKEY_CURRENT_USER, openWithProgIdKey, progId, L"")
+        && SetValue(HKEY_CURRENT_USER, launcherApplicationKey, nullptr, L"PewView")
+        && SetValue(HKEY_CURRENT_USER, launcherApplicationKey + L"\\DefaultIcon", nullptr,
+            dir + L"\\icons\\pewview-pdf.ico,0")
         && SetValue(HKEY_CURRENT_USER, capabilitiesKey, L"ApplicationName", L"PewView")
         && SetValue(HKEY_CURRENT_USER, capabilitiesKey, L"ApplicationDescription",
-            L"PDF thumbnails with forwarding to your selected viewer")
-        && SetValue(HKEY_CURRENT_USER, capabilitiesKey + L"\\FileAssociations", L".pdf", progId)
-        && SetValue(HKEY_CURRENT_USER, L"Software\\RegisteredApplications", L"PewView",
-            capabilitiesKey)
-        && SetValue(HKEY_CURRENT_USER, L"Software\\Classes\\.pdf", nullptr, progId);
+            L"PDF and XML thumbnails with custom file icons and viewer forwarding")
+        && SetValue(HKEY_CURRENT_USER, L"Software\\RegisteredApplications", L"PewView", capabilitiesKey);
+
+    if (!ok) return false;
+
+    for (const auto& type : kSupportedTypes) {
+        if (!RegisterFileType(type, dir, launcher)) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 static void UnregisterProvider() {
     auto clsidKey = std::wstring(L"Software\\Classes\\CLSID\\") + clsid;
-    auto extensionKey = std::wstring(L"Software\\Classes\\.pdf\\ShellEx\\") + thumbnailId;
-    auto associationsKey = std::wstring(L"Software\\Classes\\SystemFileAssociations\\.pdf\\ShellEx\\") + thumbnailId;
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, clsidKey.c_str());
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, (std::wstring(L"Software\\Classes\\CLSID\\") + oldClsid).c_str());
-    RegDeleteTreeW(HKEY_LOCAL_MACHINE, extensionKey.c_str());
-    RegDeleteTreeW(HKEY_LOCAL_MACHINE, associationsKey.c_str());
-    RegDeleteTreeW(HKEY_CURRENT_USER, (std::wstring(L"Software\\Classes\\") + progId).c_str());
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\Applications\\PewView.Launcher.exe");
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\PewView");
+
     HKEY registeredApplications{};
     if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\RegisteredApplications", 0,
         KEY_SET_VALUE, &registeredApplications) == ERROR_SUCCESS) {
         RegDeleteValueW(registeredApplications, L"PewView");
         RegCloseKey(registeredApplications);
     }
-    RegDeleteTreeW(HKEY_CURRENT_USER, (std::wstring(L"Software\\Classes\\.pdf\\ShellEx\\") + thumbnailId).c_str());
-    RegDeleteTreeW(HKEY_CURRENT_USER, (std::wstring(L"Software\\Classes\\SystemFileAssociations\\.pdf\\ShellEx\\") + thumbnailId).c_str());
+
+    for (const auto& type : kSupportedTypes) {
+        UnregisterFileType(type);
+    }
 }
 
 static void RefreshThumbnails() {
@@ -195,6 +211,7 @@ int main() {
     bool refresh = commandLine && wcsstr(commandLine, L"--refresh-thumbnails");
     if (uninstall) {
         UnregisterProvider();
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
         return 0;
     }
     if (refresh) {

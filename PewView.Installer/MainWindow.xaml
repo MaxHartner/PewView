@@ -11,11 +11,11 @@
         </StackPanel>
         <StackPanel Grid.Row="1" VerticalAlignment="Center">
             <TextBlock Text="Clean thumbnails. Your favorite viewer." FontSize="23" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
-            <TextBlock Text="PewView shows the first page of PDFs in Explorer, then forwards double-clicks to Brave or the viewer you choose." TextWrapping="Wrap" Margin="0,12,20,24" FontSize="15" Foreground="{StaticResource Muted}"/>
+            <TextBlock Text="PewView renders page-one PDF thumbnails, stylized XML previews, and custom file icons in Explorer, then forwards opens to the apps you choose." TextWrapping="Wrap" Margin="0,12,20,24" FontSize="15" Foreground="{StaticResource Muted}"/>
             <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="18">
                 <StackPanel>
                     <TextBlock Text="What will be installed" FontWeight="SemiBold" FontSize="15" Foreground="{StaticResource Ink}"/>
-                    <TextBlock Text="Native Explorer thumbnail support and a small settings window. No background service." Margin="0,8,0,0" Foreground="{StaticResource Muted}"/>
+                    <TextBlock Text="Native Explorer thumbnail support, custom file-type icons, and a small settings window. No background service." TextWrapping="Wrap" Margin="0,8,0,0" Foreground="{StaticResource Muted}"/>
                 </StackPanel>
             </Border>
             <TextBlock x:Name="StatusText" Margin="2,16,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>

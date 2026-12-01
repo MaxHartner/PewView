@@ -2,9 +2,9 @@ using System.Text.Json;
 
 namespace PewView.Core;
 
-public sealed record ViewerConfiguration(string? ExecutablePath)
+public sealed record ViewerConfiguration(string? ExecutablePath, string? XmlExecutablePath = null)
 {
-    public static ViewerConfiguration Empty { get; } = new((string?)null);
+    public static ViewerConfiguration Empty { get; } = new((string?)null, (string?)null);
 }
 
 public interface IConfigurationStore
