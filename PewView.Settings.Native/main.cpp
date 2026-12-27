@@ -13,6 +13,8 @@
 
 #include "settings.h"
 #include "NativeCommon.hpp"
+#include "NativeGdiplus.hpp"
+#include "NativeIconTint.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -27,19 +29,12 @@
 
 namespace {
 
-constexpr const char* kAppVersion = "2.0.0";
+constexpr const char* kAppVersion = "2.1.0";
 
 HWND GetSettingsHwnd() {
     HWND h = GetActiveWindow();
     if (!h) h = FindWindowW(nullptr, L"PewView Settings");
     return h;
-}
-
-std::wstring GetModuleDirectory(HMODULE mod) {
-    wchar_t path[MAX_PATH]{};
-    GetModuleFileNameW(mod, path, ARRAYSIZE(path));
-    PathRemoveFileSpecW(path);
-    return path;
 }
 
 std::wstring GetSettingsFilePath() {
@@ -48,6 +43,16 @@ std::wstring GetSettingsFilePath() {
     std::wstring dir = std::wstring(localAppData) + L"\\PewView";
     CreateDirectoryW(dir.c_str(), nullptr);
     return dir + L"\\settings.json";
+}
+
+std::wstring GetIconsDir() {
+    wchar_t localAppData[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", localAppData, ARRAYSIZE(localAppData))) return {};
+    std::wstring base = std::wstring(localAppData) + L"\\PewView";
+    CreateDirectoryW(base.c_str(), nullptr);
+    std::wstring dir = base + L"\\icons";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    return dir;
 }
 
 bool FileExists(const std::wstring& path) {
@@ -117,16 +122,11 @@ slint::Image HbitmapToSlintImage(HBITMAP hbmp) {
     return slint::Image(buf);
 }
 
-slint::Image ExtractExeIcon(const std::wstring& exePath) {
-    if (!FileExists(exePath)) return {};
-    SHFILEINFOW sfi{};
-    if (!SHGetFileInfoW(exePath.c_str(), 0, &sfi, sizeof(sfi), SHGFI_ICON | SHGFI_LARGEICON) || !sfi.hIcon) {
-        return {};
-    }
-
+slint::Image HiconToSlintImage(HICON hIcon) {
+    if (!hIcon) return {};
     slint::Image result;
     ICONINFO ii{};
-    if (GetIconInfo(sfi.hIcon, &ii)) {
+    if (GetIconInfo(hIcon, &ii)) {
         BITMAP bm{};
         if (ii.hbmColor && GetObjectW(ii.hbmColor, sizeof(bm), &bm) && bm.bmWidth > 0 && bm.bmHeight > 0) {
             int w = bm.bmWidth, h = bm.bmHeight;
@@ -158,8 +158,131 @@ slint::Image ExtractExeIcon(const std::wstring& exePath) {
         if (ii.hbmColor) DeleteObject(ii.hbmColor);
         if (ii.hbmMask) DeleteObject(ii.hbmMask);
     }
+    return result;
+}
+
+slint::Image ExtractExeIcon(const std::wstring& exePath) {
+    if (!FileExists(exePath)) return {};
+    SHFILEINFOW sfi{};
+    if (!SHGetFileInfoW(exePath.c_str(), 0, &sfi, sizeof(sfi), SHGFI_ICON | SHGFI_LARGEICON) || !sfi.hIcon) {
+        return {};
+    }
+    slint::Image result = HiconToSlintImage(sfi.hIcon);
     DestroyIcon(sfi.hIcon);
     return result;
+}
+
+slint::Image LoadImageFileToSlint(const std::wstring& path, bool* okOut = nullptr) {
+    if (okOut) *okOut = false;
+    if (!FileExists(path)) return {};
+    std::wstring lower = ToLowerCopy(path);
+    bool isIco = lower.size() >= 4 && lower.substr(lower.size() - 4) == L".ico";
+    if (isIco) {
+        HICON icon = static_cast<HICON>(LoadImageW(nullptr, path.c_str(), IMAGE_ICON, 32, 32, LR_LOADFROMFILE));
+        if (!icon) icon = static_cast<HICON>(LoadImageW(nullptr, path.c_str(), IMAGE_ICON, 0, 0, LR_LOADFROMFILE));
+        if (!icon) return {};
+        slint::Image img = HiconToSlintImage(icon);
+        DestroyIcon(icon);
+        if (okOut && img.size().width > 0) *okOut = true;
+        return img;
+    }
+    if (!EnsureGdiplusInitialized()) return {};
+    Gdiplus::Bitmap src(path.c_str());
+    if (src.GetLastStatus() != Gdiplus::Ok) return {};
+    int sw = src.GetWidth(), sh = src.GetHeight();
+    if (sw <= 0 || sh <= 0) return {};
+
+    const int outSize = 64;
+    Gdiplus::Bitmap scaled(outSize, outSize, PixelFormat32bppPARGB);
+    {
+        Gdiplus::Graphics g(&scaled);
+        g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+        g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        g.Clear(Gdiplus::Color(0, 0, 0, 0));
+        float scale = (std::min)(static_cast<float>(outSize) / sw, static_cast<float>(outSize) / sh);
+        float dw = sw * scale, dh = sh * scale;
+        g.DrawImage(&src, Gdiplus::RectF((outSize - dw) * 0.5f, (outSize - dh) * 0.5f, dw, dh));
+    }
+    Gdiplus::Rect rect(0, 0, outSize, outSize);
+    Gdiplus::BitmapData bd{};
+    if (scaled.LockBits(&rect, Gdiplus::ImageLockModeRead, PixelFormat32bppPARGB, &bd) != Gdiplus::Ok) return {};
+    slint::SharedPixelBuffer<slint::Rgba8Pixel> buf(outSize, outSize);
+    auto* dst = buf.begin();
+    for (int y = 0; y < outSize; ++y) {
+        int srcY = bd.Stride < 0 ? (outSize - 1 - y) : y;
+        const uint8_t* row = static_cast<const uint8_t*>(bd.Scan0) + srcY * (bd.Stride < 0 ? -bd.Stride : bd.Stride);
+        for (int x = 0; x < outSize; ++x) {
+            uint8_t b = row[x * 4 + 0], g2 = row[x * 4 + 1], r = row[x * 4 + 2], a = row[x * 4 + 3];
+            if (a > 0 && a < 255) {
+                r = static_cast<uint8_t>((std::min)(255, r * 255 / a));
+                g2 = static_cast<uint8_t>((std::min)(255, g2 * 255 / a));
+                b = static_cast<uint8_t>((std::min)(255, b * 255 / a));
+            }
+            dst[y * outSize + x] = slint::Rgba8Pixel{ r, g2, b, a };
+        }
+    }
+    scaled.UnlockBits(&bd);
+    if (okOut) *okOut = true;
+    return slint::Image(buf);
+}
+
+bool ConvertImageToIco(const std::wstring& sourcePath, const std::wstring& icoPath) {
+    if (!FileExists(sourcePath)) return false;
+    std::wstring lower = ToLowerCopy(sourcePath);
+    if (lower.size() >= 4 && lower.substr(lower.size() - 4) == L".ico") {
+        return CopyFileW(sourcePath.c_str(), icoPath.c_str(), FALSE) != FALSE;
+    }
+    if (!EnsureGdiplusInitialized()) return false;
+    Gdiplus::Bitmap src(sourcePath.c_str());
+    if (src.GetLastStatus() != Gdiplus::Ok) return false;
+    int sw = src.GetWidth(), sh = src.GetHeight();
+    if (sw <= 0 || sh <= 0) return false;
+
+    const int size = 256;
+    Gdiplus::Bitmap canvas(size, size, PixelFormat32bppPARGB);
+    {
+        Gdiplus::Graphics g(&canvas);
+        g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+        g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        g.Clear(Gdiplus::Color(0, 0, 0, 0));
+        float scale = (std::min)(static_cast<float>(size) / sw, static_cast<float>(size) / sh);
+        float dw = sw * scale, dh = sh * scale;
+        g.DrawImage(&src, Gdiplus::RectF((size - dw) * 0.5f, (size - dh) * 0.5f, dw, dh));
+    }
+    CLSID pngClsid{};
+    if (!PewIconTint::GetPngEncoderClsid(pngClsid)) return false;
+    IStream* stream = nullptr;
+    if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)) || !stream) return false;
+    bool ok = canvas.Save(stream, &pngClsid, nullptr) == Gdiplus::Ok;
+    std::string png;
+    if (ok) {
+        HGLOBAL hGlobal = nullptr;
+        if (SUCCEEDED(GetHGlobalFromStream(stream, &hGlobal)) && hGlobal) {
+            SIZE_T sz = GlobalSize(hGlobal);
+            void* data = GlobalLock(hGlobal);
+            if (data && sz > 0) png.assign(static_cast<const char*>(data), sz);
+            if (data) GlobalUnlock(hGlobal);
+        }
+    }
+    stream->Release();
+    if (!ok || png.empty() || png.size() > 0xFFFFFFF0u) return false;
+
+    // ICO container with one PNG-compressed 256x256 entry
+    std::vector<uint8_t> ico;
+    auto push16 = [&](uint16_t v) { ico.push_back(static_cast<uint8_t>(v & 0xFF)); ico.push_back(static_cast<uint8_t>((v >> 8) & 0xFF)); };
+    auto push32 = [&](uint32_t v) { for (int i = 0; i < 4; ++i) ico.push_back(static_cast<uint8_t>((v >> (i * 8)) & 0xFF)); };
+    push16(0); push16(1); push16(1);
+    ico.push_back(0); ico.push_back(0); ico.push_back(0); ico.push_back(0);
+    push16(1); push16(32); push32(static_cast<uint32_t>(png.size())); push32(22);
+    ico.insert(ico.end(), png.begin(), png.end());
+    HANDLE file = CreateFileW(icoPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    ok = WriteFile(file, ico.data(), static_cast<DWORD>(ico.size()), &written, nullptr) && written == ico.size();
+    CloseHandle(file);
+    return ok;
 }
 
 std::wstring UnquoteExePath(const std::wstring& raw) {
@@ -210,6 +333,8 @@ std::vector<DiscoveredApp> DiscoverInstalledApps() {
         L"Programs\\Microsoft VS Code\\Code.exe",
         L"Microsoft VS Code\\Code.exe",
         L"Programs\\cursor\\Cursor.exe",
+        L"Programs\\Zed\\zed.exe",
+        L"Zed\\zed.exe",
         L"Notepad++\\notepad++.exe",
         L"Sublime Text\\sublime_text.exe",
         L"DBeaver\\dbeaver.exe",
@@ -241,7 +366,6 @@ std::vector<DiscoveredApp> DiscoverInstalledApps() {
         }
     }
 
-    // Scan Registry App Paths and StartMenuInternet browsers
     for (HKEY root : { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE }) {
         HKEY appPaths{};
         if (RegOpenKeyExW(root, L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths", 0, KEY_READ, &appPaths) == ERROR_SUCCESS) {
@@ -307,10 +431,7 @@ std::string JsonEscape(const std::string& s) {
     return out;
 }
 
-bool SavePewSettings(const PewSettings& s) {
-    std::wstring path = GetSettingsFilePath();
-    if (path.empty()) return false;
-
+std::string BuildSettingsJson(const PewSettings& s, bool includeCustomIcons) {
     std::string json = "{\n";
     auto writeStr = [&](const char* key, const std::wstring& val, bool comma = true) {
         if (val.empty()) json += "  \"" + std::string(key) + "\": null";
@@ -318,6 +439,39 @@ bool SavePewSettings(const PewSettings& s) {
         if (comma) json += ",";
         json += "\n";
     };
+
+    // Categories drive the whole app; the flat fields below stay for compatibility.
+    json += "  \"Categories\": [";
+    for (size_t i = 0; i < s.categories.size(); ++i) {
+        const auto& c = s.categories[i];
+        json += "\n    {";
+        json += "\"id\": \"" + JsonEscape(WideToUtf8(c.id)) + "\", ";
+        json += "\"name\": \"" + JsonEscape(WideToUtf8(c.name)) + "\", ";
+        json += "\"extensions\": [";
+        for (size_t j = 0; j < c.extensions.size(); ++j) {
+            if (j) json += ", ";
+            json += "\"" + JsonEscape(WideToUtf8(c.extensions[j])) + "\"";
+        }
+        json += "], \"apps\": [";
+        for (size_t j = 0; j < c.apps.size(); ++j) {
+            if (j) json += ", ";
+            json += "\"" + JsonEscape(WideToUtf8(c.apps[j])) + "\"";
+        }
+        json += "], \"icon\": \"" + JsonEscape(WideToUtf8(c.icon)) + "\"";
+        if (includeCustomIcons && IsPewIconPathValue(c.icon)) {
+            std::string bytes;
+            if (ReadWholeFileBytes(c.icon, bytes, 4 * 1024 * 1024)) {
+                json += ", \"iconData\": \"" + Base64Encode(bytes) + "\"";
+            }
+        }
+        json += ", \"color\": \"" + JsonEscape(WideToUtf8(c.color)) + "\"";
+        json += ", \"preview\": \"" + JsonEscape(WideToUtf8(c.preview)) + "\"";
+        json += ", \"badge\": \"" + JsonEscape(WideToUtf8(c.badge)) + "\"";
+        json += ", \"glyph\": \"" + JsonEscape(WideToUtf8(c.glyph)) + "\"";
+        json += "}";
+        if (i + 1 < s.categories.size()) json += ",";
+    }
+    json += "\n  ],\n";
 
     writeStr("ExecutablePath", s.pdfViewer);
     writeStr("XmlExecutablePath", s.xmlViewer);
@@ -342,6 +496,7 @@ bool SavePewSettings(const PewSettings& s) {
     }
 
     writeStr("CodeExecutablePath", s.codeViewer);
+    writeStr("TextExecutablePath", s.textViewer);
     const char* badgeStr = "TopRightPill";
     if (s.pdfBadgeStyle == PdfBadgeStyle::BottomRightPill) badgeStr = "BottomRightPill";
     else if (s.pdfBadgeStyle == PdfBadgeStyle::BorderOnly) badgeStr = "BorderOnly";
@@ -369,15 +524,23 @@ bool SavePewSettings(const PewSettings& s) {
     json += std::string("  \"EnableXmlThumbnails\": ") + (s.enableXmlThumbnails ? "true" : "false") + ",\n";
     json += std::string("  \"EnableHtmlThumbnails\": ") + (s.enableHtmlThumbnails ? "true" : "false") + ",\n";
     json += std::string("  \"EnableCodeThumbnails\": ") + (s.enableCodeThumbnails ? "true" : "false") + ",\n";
+    json += std::string("  \"EnableTextThumbnails\": ") + (s.enableTextThumbnails ? "true" : "false") + ",\n";
     json += std::string("  \"EnableImageThumbnails\": ") + (s.enableImageThumbnails ? "true" : "false") + "\n";
     json += "}\n";
+    return json;
+}
 
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return false;
-    DWORD written = 0;
-    BOOL ok = WriteFile(file, json.data(), static_cast<DWORD>(json.size()), &written, nullptr);
-    CloseHandle(file);
-    return ok && written == json.size();
+bool SavePewSettingsToFile(const PewSettings& s, const std::wstring& path, bool includeCustomIcons, bool keepBackup = false) {
+    if (path.empty()) return false;
+    std::string json = BuildSettingsJson(s, includeCustomIcons);
+    if (keepBackup && FileExists(path)) {
+        CopyFileW(path.c_str(), (path + L".bak").c_str(), FALSE);
+    }
+    return WriteWholeFileAtomic(path, json);
+}
+
+bool SavePewSettings(const PewSettings& s) {
+    return SavePewSettingsToFile(s, GetSettingsFilePath(), false, true);
 }
 
 bool IsSystemDarkMode() {
@@ -404,16 +567,210 @@ std::wstring BrowseExeDialog(const wchar_t* title) {
     return GetOpenFileNameW(&ofn) ? std::wstring(file) : std::wstring{};
 }
 
-std::wstring BrowseTestFileDialog() {
+std::wstring BrowseImageDialog() {
     wchar_t file[MAX_PATH * 2]{};
     OPENFILENAMEW ofn{ sizeof(ofn) };
     ofn.hwndOwner = GetSettingsHwnd();
-    ofn.lpstrFilter = L"Supported Files\0*.pdf;*.xml;*.html;*.htm;*.sql;*.json;*.yaml;*.yml;*.toml;*.md;*.css;*.js;*.png;*.jpg;*.jpeg;*.webp;*.jxl;*.avif;*.heic;*.svg;*.gif;*.bmp;*.qoi;*.psd\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFilter = L"Icons & images (*.ico;*.png;*.bmp;*.jpg;*.jpeg;*.gif)\0*.ico;*.png;*.bmp;*.jpg;*.jpeg;*.gif\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = ARRAYSIZE(file);
+    ofn.lpstrTitle = L"Choose a category icon";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    return GetOpenFileNameW(&ofn) ? std::wstring(file) : std::wstring{};
+}
+
+std::wstring BrowseSaveSettingsDialog() {
+    wchar_t file[MAX_PATH * 2]{};
+    wcscpy_s(file, L"PewView-settings.json");
+    OPENFILENAMEW ofn{ sizeof(ofn) };
+    ofn.hwndOwner = GetSettingsHwnd();
+    ofn.lpstrFilter = L"PewView settings (*.json)\0*.json\0All Files (*.*)\0*.*\0";
+    ofn.nFilterIndex = 1;
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = ARRAYSIZE(file);
+    ofn.lpstrTitle = L"Export PewView settings";
+    ofn.lpstrDefExt = L"json";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    return GetSaveFileNameW(&ofn) ? std::wstring(file) : std::wstring{};
+}
+
+std::wstring BrowseLoadSettingsDialog() {
+    wchar_t file[MAX_PATH * 2]{};
+    OPENFILENAMEW ofn{ sizeof(ofn) };
+    ofn.hwndOwner = GetSettingsHwnd();
+    ofn.lpstrFilter = L"PewView settings (*.json)\0*.json\0All Files (*.*)\0*.*\0";
+    ofn.nFilterIndex = 1;
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = ARRAYSIZE(file);
+    ofn.lpstrTitle = L"Import PewView settings";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    return GetOpenFileNameW(&ofn) ? std::wstring(file) : std::wstring{};
+}
+
+std::wstring BrowseTestFileDialog(const PewSettings& s) {
+    wchar_t file[MAX_PATH * 2]{};
+    OPENFILENAMEW ofn{ sizeof(ofn) };
+    ofn.hwndOwner = GetSettingsHwnd();
+
+    // lpstrFilter needs embedded NUL separators: "Label\0pattern;pattern\0...\0\0".
+    // Build it with explicit push_back so the NULs are not lost by string concatenation.
+    std::wstring patterns;
+    for (const auto& cat : s.categories) {
+        for (const auto& ext : cat.extensions) {
+            if (ext.empty()) continue;
+            if (!patterns.empty()) patterns += L";";
+            patterns += L"*" + ext;
+        }
+    }
+    std::wstring filter;
+    auto addFilterField = [&](const std::wstring& text) {
+        filter += text;
+        filter.push_back(L'\0');
+    };
+    addFilterField(L"Supported Files");
+    addFilterField(patterns.empty() ? L"*.*" : patterns);
+    addFilterField(L"All Files (*.*)");
+    addFilterField(L"*.*");
+    filter.push_back(L'\0');
+
+    ofn.lpstrFilter = filter.c_str();
+    ofn.nFilterIndex = 1;
     ofn.lpstrFile = file;
     ofn.nMaxFile = ARRAYSIZE(file);
     ofn.lpstrTitle = L"Choose a file to test PewView thumbnail & InfoTip";
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     return GetOpenFileNameW(&ofn) ? std::wstring(file) : std::wstring{};
+}
+
+// ---------- Category option tables ----------
+
+struct PreviewOption { const wchar_t* label; const wchar_t* key; };
+const PreviewOption kPreviewOptions[] = {
+    { L"Auto (per file format)", L"auto" },
+    { L"Text card", L"text" },
+    { L"Code card", L"code" },
+    { L"PDF page", L"pdf" },
+    { L"XML card", L"xml" },
+    { L"HTML card", L"html" },
+    { L"Image preview", L"image" },
+    { L"Off (icon only)", L"none" },
+    { L"JSON card", L"json" },
+    { L"YAML card", L"yaml" },
+    { L"TOML card", L"toml" },
+    { L"Markdown card", L"md" },
+    { L"CSS card", L"css" },
+    { L"JavaScript card", L"js" },
+    { L"SQL card", L"sql" }
+};
+constexpr size_t kPreviewOptionCount = ARRAYSIZE(kPreviewOptions);
+
+struct ColorOption { const wchar_t* name; const wchar_t* hex; };
+const ColorOption kColorOptions[] = {
+    { L"Crimson", L"#dc2626" },
+    { L"Red-orange", L"#e34f26" },
+    { L"Orange", L"#f97316" },
+    { L"Amber", L"#f59e0b" },
+    { L"Yellow", L"#eab308" },
+    { L"Lime", L"#84cc16" },
+    { L"Emerald", L"#10b981" },
+    { L"Teal", L"#14b8a6" },
+    { L"Cyan", L"#06b6d4" },
+    { L"Sky", L"#0ea5e9" },
+    { L"Blue", L"#3b82f6" },
+    { L"Indigo", L"#6366f1" },
+    { L"Violet", L"#8b5cf6" },
+    { L"Purple", L"#a855f7" },
+    { L"Rose", L"#f43f5e" },
+    { L"Slate", L"#64748b" }
+};
+constexpr size_t kColorOptionCount = ARRAYSIZE(kColorOptions);
+
+struct IconOption { const wchar_t* label; const wchar_t* key; };
+const IconOption kIconOptions[] = {
+    { L"PDF", L"pdf" },
+    { L"Text", L"txt" },
+    { L"Code", L"code" },
+    { L"XML", L"xml" },
+    { L"HTML", L"html" },
+    { L"Image", L"image" },
+    { L"Markdown", L"md" },
+    { L"JSON", L"json" },
+    { L"YAML", L"yaml" },
+    { L"TOML", L"toml" },
+    { L"CSS", L"css" },
+    { L"JavaScript", L"js" },
+    { L"SQL", L"sql" }
+};
+constexpr size_t kIconOptionCount = ARRAYSIZE(kIconOptions);
+constexpr int kCustomIconIndex = static_cast<int>(kIconOptionCount);
+
+slint::Color ToSlintColor(const std::wstring& hex, const wchar_t* fallback = L"#6366f1") {
+    uint32_t rgb = 0;
+    if (!ParseHexColor(hex, rgb)) ParseHexColor(fallback, rgb);
+    return slint::Color::from_argb_uint8(255,
+        static_cast<uint8_t>((rgb >> 16) & 0xFF),
+        static_cast<uint8_t>((rgb >> 8) & 0xFF),
+        static_cast<uint8_t>(rgb & 0xFF));
+}
+
+std::wstring PreviewLabelForKey(const std::wstring& key) {
+    for (const auto& opt : kPreviewOptions) {
+        if (key == opt.key) {
+            std::wstring label = opt.label;
+            auto paren = label.find(L'(');
+            if (paren != std::wstring::npos) label = label.substr(0, paren);
+            while (!label.empty() && iswspace(label.back())) label.pop_back();
+            if (label == L"Image preview") label = L"Image";
+            return label;
+        }
+    }
+    return L"Auto";
+}
+
+slint::Image BitmapToSlintImage(Gdiplus::Bitmap& bmp) {
+    int w = bmp.GetWidth(), h = bmp.GetHeight();
+    if (w <= 0 || h <= 0) return {};
+    Gdiplus::Rect rect(0, 0, w, h);
+    Gdiplus::BitmapData data{};
+    if (bmp.LockBits(&rect, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &data) != Gdiplus::Ok) return {};
+    slint::SharedPixelBuffer<slint::Rgba8Pixel> buf(w, h);
+    auto* dst = buf.begin();
+    for (int y = 0; y < h; ++y) {
+        const uint8_t* row = static_cast<const uint8_t*>(data.Scan0) + static_cast<ptrdiff_t>(y) * data.Stride;
+        for (int x = 0; x < w; ++x) {
+            dst[y * w + x] = slint::Rgba8Pixel{ row[x * 4 + 2], row[x * 4 + 1], row[x * 4 + 0], row[x * 4 + 3] };
+        }
+    }
+    bmp.UnlockBits(&data);
+    return slint::Image(buf);
+}
+
+slint::Image LoadBuiltinCategoryIcon(const std::wstring& iconKey, uint32_t rgb, bool* hasIconOut = nullptr) {
+    if (hasIconOut) *hasIconOut = false;
+    std::wstring path = PewBuiltinIconFilePath(GetModuleDirectory(nullptr), iconKey);
+    HICON icon = static_cast<HICON>(LoadImageW(nullptr, path.c_str(), IMAGE_ICON, 64, 64, LR_LOADFROMFILE));
+    if (!icon) icon = static_cast<HICON>(LoadImageW(nullptr, path.c_str(), IMAGE_ICON, 0, 0, LR_LOADFROMFILE));
+    if (!icon) return {};
+    std::unique_ptr<Gdiplus::Bitmap> bmp(PewIconTint::TintedBitmapFromIcon(icon, rgb & 0xFFFFFFu));
+    DestroyIcon(icon);
+    if (!bmp) return {};
+    slint::Image img = BitmapToSlintImage(*bmp);
+    if (hasIconOut) *hasIconOut = img.size().width > 0;
+    return img;
+}
+
+slint::Image LoadCategoryIcon(const PewCategory& cat, bool* hasIconOut = nullptr) {
+    if (hasIconOut) *hasIconOut = false;
+    if (IsPewIconPathValue(cat.icon)) {
+        if (!FileExists(cat.icon)) return {};
+        bool ok = false;
+        slint::Image img = LoadImageFileToSlint(cat.icon, &ok);
+        if (hasIconOut) *hasIconOut = ok;
+        return ok ? img : slint::Image{};
+    }
+    uint32_t rgb = 0;
+    if (!ParseHexColor(cat.color, rgb)) ParseHexColor(L"#6366f1", rgb);
+    return LoadBuiltinCategoryIcon(cat.icon, rgb, hasIconOut);
 }
 
 void ApplyDefaultsIfEmpty(PewSettings& s) {
@@ -429,6 +786,8 @@ void ApplyDefaultsIfEmpty(PewSettings& s) {
     auto codeEd = FindFirstExisting({
         L"Programs\\Microsoft VS Code\\Code.exe",
         L"Microsoft VS Code\\Code.exe",
+        L"Programs\\Zed\\zed.exe",
+        L"Zed\\zed.exe",
         L"Notepad++\\notepad++.exe",
         L"notepad.exe"
     });
@@ -444,20 +803,25 @@ void ApplyDefaultsIfEmpty(PewSettings& s) {
         L"Inkscape\\inkscape.exe"
     });
 
-    auto pickDefault = [](std::wstring& field, const wchar_t* detectedKey, const std::wstring& fallback) {
-        if (!field.empty() && !IsPewViewExecutable(field)) return;
-        std::wstring detected = ReadDetectedDefaultViewer(detectedKey);
-        field = !detected.empty() ? detected : fallback;
-    };
-
-    pickDefault(s.pdfViewer, L"Pdf", browser);
-    pickDefault(s.xmlViewer, L"Xml", codeEd);
-    pickDefault(s.htmlViewer, L"Html", !browser.empty() ? browser : codeEd);
-    pickDefault(s.codeViewer, L"Code", codeEd);
-    pickDefault(s.imageViewer, L"Image", imgEd);
-    pickDefault(s.vectorImageViewer, L"Vector", !vecEd.empty() ? vecEd : (!browser.empty() ? browser : imgEd));
-    pickDefault(s.webImageViewer, L"Web", !browser.empty() ? browser : imgEd);
-    pickDefault(s.modernImageViewer, L"Modern", imgEd);
+    for (auto& cat : s.categories) {
+        if (!cat.apps.empty()) continue;
+        std::wstring detected = ReadDetectedDefaultViewer(DetectedDefaultsKeyForCategory(cat.id).c_str());
+        if (!detected.empty()) {
+            cat.apps.push_back(detected);
+            continue;
+        }
+        std::wstring fallback;
+        if (cat.preview == L"pdf") fallback = browser;
+        else if (cat.preview == L"html") fallback = !browser.empty() ? browser : codeEd;
+        else if (cat.preview == L"image") {
+            if (cat.id == L"vector") fallback = !vecEd.empty() ? vecEd : (!browser.empty() ? browser : imgEd);
+            else if (cat.id == L"web") fallback = !browser.empty() ? browser : imgEd;
+            else fallback = imgEd;
+        } else {
+            fallback = codeEd;
+        }
+        if (!fallback.empty()) cat.apps.push_back(fallback);
+    }
 }
 
 void UpdateHealthBanner(SettingsWindow& ui, int& healthMode) {
@@ -466,7 +830,7 @@ void UpdateHealthBanner(SettingsWindow& ui, int& healthMode) {
     if (registered) RegCloseKey(clsidKey);
 
     bool hasDefault = false;
-    const wchar_t* checkExts[] = { L".pdf", L".xml", L".html", L".png", L".jpg", L".webp", L".jxl", L".json", L".md", L".sql" };
+    const wchar_t* checkExts[] = { L".pdf", L".xml", L".html", L".txt", L".png", L".jpg", L".webp", L".jxl", L".json", L".md", L".sql" };
     for (const auto* ext : checkExts) {
         std::wstring keyPath = std::wstring(L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\") + ext + L"\\UserChoice";
         HKEY uc{};
@@ -502,41 +866,6 @@ void UpdateHealthBanner(SettingsWindow& ui, int& healthMode) {
     }
 }
 
-struct CategoryBinding {
-    std::string uiKey;
-    std::wstring routingKey;
-    std::vector<std::wstring> paths;
-    std::shared_ptr<slint::VectorModel<AssignedApp>> model;
-    std::function<std::wstring&(PewSettings&)> primaryField;
-    std::function<void(SettingsWindow&, std::shared_ptr<slint::VectorModel<AssignedApp>>, const slint::SharedString&)> applyUi;
-};
-
-void RebuildCategoryUi(CategoryBinding& cat, SettingsWindow& ui) {
-    cat.model = std::make_shared<slint::VectorModel<AssignedApp>>();
-    for (size_t i = 0; i < cat.paths.size(); ++i) {
-        cat.model->push_back(AssignedApp{
-            ToSlint(FriendlyExeDisplayName(cat.paths[i])),
-            ToSlint(cat.paths[i]),
-            ExtractExeIcon(cat.paths[i]),
-            i == 0
-        });
-    }
-
-    std::string summary;
-    if (cat.paths.empty()) {
-        summary = "No app assigned yet";
-    } else if (cat.paths.size() == 1) {
-        summary = "Double-click: " + WideToUtf8(FriendlyExeDisplayName(cat.paths[0])) + "  (add a 2nd app to enable hover menu)";
-    } else {
-        summary = "Double-click: " + WideToUtf8(FriendlyExeDisplayName(cat.paths[0])) + "  •  Hover menu: ";
-        for (size_t i = 1; i < cat.paths.size(); ++i) {
-            summary += WideToUtf8(FriendlyExeDisplayName(cat.paths[i]));
-            if (i + 1 < cat.paths.size()) summary += ", ";
-        }
-    }
-    cat.applyUi(ui, cat.model, slint::SharedString(summary));
-}
-
 void RebuildOverridesUi(const PewSettings& s, SettingsWindow& ui) {
     auto ovModel = std::make_shared<slint::VectorModel<OverrideItem>>();
     for (const auto& pair : s.imageExtensionViewers) {
@@ -550,92 +879,84 @@ void RebuildOverridesUi(const PewSettings& s, SettingsWindow& ui) {
     ui.set_overrides(ovModel);
 }
 
-std::vector<CategoryBinding> BuildCategoryBindings() {
-    return {
-        { "pdf", L"pdf", {}, nullptr,
-          [](PewSettings& s) -> std::wstring& { return s.pdfViewer; },
-          [](SettingsWindow& u, auto m, auto sum) { u.set_pdf_apps(m); u.set_pdf_summary(sum); } },
-        { "code", L"code", {}, nullptr,
-          [](PewSettings& s) -> std::wstring& { return s.codeViewer; },
-          [](SettingsWindow& u, auto m, auto sum) { u.set_code_apps(m); u.set_code_summary(sum); } },
-        { "xml", L"xml", {}, nullptr,
-          [](PewSettings& s) -> std::wstring& { return s.xmlViewer; },
-          [](SettingsWindow& u, auto m, auto sum) { u.set_xml_apps(m); u.set_xml_summary(sum); } },
-        { "html", L"html", {}, nullptr,
-          [](PewSettings& s) -> std::wstring& { return s.htmlViewer; },
-          [](SettingsWindow& u, auto m, auto sum) { u.set_html_apps(m); u.set_html_summary(sum); } },
-        { "raster", L"image.raster", {}, nullptr,
-          [](PewSettings& s) -> std::wstring& { return s.imageViewer; },
-          [](SettingsWindow& u, auto m, auto sum) { u.set_raster_apps(m); u.set_raster_summary(sum); } },
-        { "vector", L"image.vector", {}, nullptr,
-          [](PewSettings& s) -> std::wstring& { return s.vectorImageViewer; },
-          [](SettingsWindow& u, auto m, auto sum) { u.set_vector_apps(m); u.set_vector_summary(sum); } },
-        { "web", L"image.web", {}, nullptr,
-          [](PewSettings& s) -> std::wstring& { return s.webImageViewer; },
-          [](SettingsWindow& u, auto m, auto sum) { u.set_web_apps(m); u.set_web_summary(sum); } },
-        { "modern", L"image.modern", {}, nullptr,
-          [](PewSettings& s) -> std::wstring& { return s.modernImageViewer; },
-          [](SettingsWindow& u, auto m, auto sum) { u.set_modern_apps(m); u.set_modern_summary(sum); } }
-    };
-}
+struct UiAppRow {
+    std::wstring catId;
+    size_t appIndex;
+};
 
-void SyncUiFromSettings(SettingsWindow& ui, PewSettings& s, std::vector<CategoryBinding>& cats) {
-    for (auto& cat : cats) {
-        cat.paths.clear();
-        auto addUnique = [&](const std::wstring& p) {
-            if (p.empty()) return;
-            for (const auto& ex : cat.paths) {
-                if (_wcsicmp(ex.c_str(), p.c_str()) == 0) return;
+void RebuildCategoryModels(SettingsWindow& ui, const PewSettings& s, std::vector<UiAppRow>& rows) {
+    auto catModel = std::make_shared<slint::VectorModel<CategoryCardData>>();
+    rows.clear();
+
+    for (const auto& cat : s.categories) {
+        std::wstring exts;
+        for (size_t i = 0; i < cat.extensions.size(); ++i) {
+            if (i >= 10) {
+                exts += L", ...";
+                break;
             }
-            cat.paths.push_back(p);
-        };
-        addUnique(cat.primaryField(s));
-        for (const auto& pair : s.additionalViewers) {
-            if (pair.first == cat.routingKey) {
-                for (const auto& p : pair.second) addUnique(p);
+            if (i) exts += L", ";
+            exts += cat.extensions[i];
+        }
+        std::wstring summary;
+        if (cat.apps.empty()) {
+            summary = L"No app set";
+        } else {
+            summary = L"Double-click: " + FriendlyExeDisplayName(cat.apps[0]);
+            if (cat.apps.size() > 1) {
+                summary += L"  ·  Menu: ";
+                for (size_t i = 1; i < cat.apps.size(); ++i) {
+                    if (i > 1) summary += L", ";
+                    summary += FriendlyExeDisplayName(cat.apps[i]);
+                }
             }
         }
-        RebuildCategoryUi(cat, ui);
+        bool hasIcon = false;
+        slint::Image icon = LoadCategoryIcon(cat, &hasIcon);
+        auto appsModel = std::make_shared<slint::VectorModel<AssignedApp>>();
+        for (size_t i = 0; i < cat.apps.size(); ++i) {
+            appsModel->push_back(AssignedApp{
+                ToSlint(cat.id),
+                ToSlint(FriendlyExeDisplayName(cat.apps[i])),
+                ToSlint(cat.apps[i]),
+                ExtractExeIcon(cat.apps[i]),
+                i == 0
+            });
+        }
+        // Convert the shared_ptr<VectorModel> to a Model<AssignedApp> shared_ptr for the struct field.
+        std::shared_ptr<slint::Model<AssignedApp>> appsModelBase = appsModel;
+        catModel->push_back(CategoryCardData{
+            ToSlint(cat.id),
+            ToSlint(cat.name),
+            ToSlint(exts),
+            ToSlint(summary),
+            ToSlint(PreviewLabelForKey(cat.preview)),
+            ToSlintColor(cat.color),
+            ToSlint(cat.badge),
+            icon,
+            hasIcon,
+            static_cast<int>(cat.apps.size()),
+            appsModelBase
+        });
     }
+    ui.set_categories(catModel);
+}
 
+void SyncUiFromSettings(SettingsWindow& ui, const PewSettings& s, std::vector<UiAppRow>& rows) {
+    RebuildCategoryModels(ui, s, rows);
     ui.set_pdf_badge_index(static_cast<int>(s.pdfBadgeStyle));
     ui.set_html_mode_index(s.htmlRenderedMode ? 1 : 0);
-    ui.set_enable_pdf(s.enablePdfThumbnails);
-    ui.set_enable_xml(s.enableXmlThumbnails);
-    ui.set_enable_html(s.enableHtmlThumbnails);
-    ui.set_enable_code(s.enableCodeThumbnails);
-    ui.set_enable_image(s.enableImageThumbnails);
     RebuildOverridesUi(s, ui);
 }
 
-void SyncSettingsFromState(const SettingsWindow& ui, PewSettings& s, const std::vector<CategoryBinding>& cats) {
-    // Preserve any non-category custom extension entries in additionalViewers
-    std::vector<std::pair<std::wstring, std::vector<std::wstring>>> extraList;
-    for (const auto& pair : s.additionalViewers) {
-        bool isCat = false;
-        for (const auto& cat : cats) {
-            if (pair.first == cat.routingKey) { isCat = true; break; }
-        }
-        if (!isCat) extraList.push_back(pair);
-    }
-
+std::string RegistrationSignature(const std::vector<PewCategory>& cats) {
+    std::wstring sig;
     for (const auto& cat : cats) {
-        cat.primaryField(s) = cat.paths.empty() ? L"" : cat.paths[0];
-        if (cat.paths.size() >= 2) {
-            std::vector<std::wstring> alts(cat.paths.begin() + 1, cat.paths.end());
-            extraList.emplace_back(cat.routingKey, std::move(alts));
-        }
+        sig += cat.id + L"|" + cat.name + L"|" + cat.icon + L"|" + cat.color + L"|";
+        for (const auto& ext : cat.extensions) sig += ext + L",";
+        sig += L"\n";
     }
-    s.additionalViewers = std::move(extraList);
-
-    int b = ui.get_pdf_badge_index();
-    s.pdfBadgeStyle = (b == 1) ? PdfBadgeStyle::BottomRightPill : ((b == 2) ? PdfBadgeStyle::BorderOnly : PdfBadgeStyle::TopRightPill);
-    s.htmlRenderedMode = (ui.get_html_mode_index() == 1);
-    s.enablePdfThumbnails = ui.get_enable_pdf();
-    s.enableXmlThumbnails = ui.get_enable_xml();
-    s.enableHtmlThumbnails = ui.get_enable_html();
-    s.enableCodeThumbnails = ui.get_enable_code();
-    s.enableImageThumbnails = ui.get_enable_image();
+    return WideToUtf8(sig);
 }
 
 std::tuple<int, int, int> ParseSemver(const std::string& raw) {
@@ -646,6 +967,56 @@ std::tuple<int, int, int> ParseSemver(const std::string& raw) {
     return { maj, min, pat };
 }
 
+struct EditState {
+    std::wstring id;
+    bool isNew = false;
+    std::wstring colorHex = L"#6366f1";
+    std::wstring iconValue = L"txt";     // builtin key or L"custom"
+    std::wstring iconSourcePath;         // chosen image/ico path when custom
+    int iconIndex = 1;
+};
+
+std::wstring JoinExtensions(const std::vector<std::wstring>& exts, const wchar_t* sep) {
+    std::wstring out;
+    for (size_t i = 0; i < exts.size(); ++i) {
+        if (i) out += sep;
+        out += exts[i];
+    }
+    return out;
+}
+
+std::vector<std::wstring> ParseExtensionsInput(const std::wstring& input) {
+    std::vector<std::wstring> out;
+    size_t pos = 0;
+    while (pos <= input.size()) {
+        size_t end = input.find_first_of(L",; \t\r\n", pos);
+        if (end == std::wstring::npos) end = input.size();
+        std::wstring part = NormalizeCategoryExtension(input.substr(pos, end - pos));
+        if (!part.empty() && std::find(out.begin(), out.end(), part) == out.end()) {
+            out.push_back(part);
+        }
+        if (end >= input.size()) break;
+        pos = end + 1;
+    }
+    return out;
+}
+
+int FindPreviewIndex(const std::wstring& key) {
+    for (size_t i = 0; i < kPreviewOptionCount; ++i) {
+        if (key == kPreviewOptions[i].key) return static_cast<int>(i);
+    }
+    return 0;
+}
+
+int FindIconOptionIndex(const std::wstring& key) {
+    std::wstring lower = ToLowerCopy(TrimWide(key));
+    if (lower.size() > 4 && lower.substr(lower.size() - 4) == L".ico") lower = lower.substr(0, lower.size() - 4);
+    for (size_t i = 0; i < kIconOptionCount; ++i) {
+        if (lower == kIconOptions[i].key) return static_cast<int>(i);
+    }
+    return 1; // Text
+}
+
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
@@ -654,10 +1025,24 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     auto ui = SettingsWindow::create();
     ui->set_dark_mode(IsSystemDarkMode());
 
+    // Static option lists for the category editor
+    {
+        auto previewModel = std::make_shared<slint::VectorModel<slint::SharedString>>();
+        for (const auto& opt : kPreviewOptions) previewModel->push_back(ToSlint(opt.label));
+        ui->set_preview_options(previewModel);
+        auto colorModel = std::make_shared<slint::VectorModel<slint::SharedString>>();
+        for (const auto& opt : kColorOptions) colorModel->push_back(ToSlint(opt.name));
+        ui->set_color_options(colorModel);
+        auto iconModel = std::make_shared<slint::VectorModel<slint::SharedString>>();
+        for (const auto& opt : kIconOptions) iconModel->push_back(ToSlint(opt.label));
+        iconModel->push_back(slint::SharedString("Custom image..."));
+        ui->set_icon_options(iconModel);
+    }
+
     PewSettings settings = LoadPewSettings();
     ApplyDefaultsIfEmpty(settings);
-    auto categories = BuildCategoryBindings();
-    SyncUiFromSettings(*ui, settings, categories);
+    std::vector<UiAppRow> appRows;
+    SyncUiFromSettings(*ui, settings, appRows);
 
     std::vector<DiscoveredApp> discoveredApps = DiscoverInstalledApps();
     std::vector<DiscoveredApp> filteredApps = discoveredApps;
@@ -679,15 +1064,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
     bool savedHtmlMode = settings.htmlRenderedMode;
     PdfBadgeStyle savedBadgeStyle = settings.pdfBadgeStyle;
+    std::string savedRegSignature = RegistrationSignature(settings.categories);
     int healthMode = 0;
     UpdateHealthBanner(*ui, healthMode);
 
     std::string latestReleaseUrl = "https://github.com/MaxHartner/PewView/releases";
     std::atomic<bool> updateCheckBusy{ false };
+    EditState editState;
 
-    auto findCategory = [&](const std::string& key) -> CategoryBinding* {
-        for (auto& cat : categories) {
-            if (cat.uiKey == key) return &cat;
+    auto findCategory = [&](const std::string& key) -> PewCategory* {
+        std::wstring id = Utf8ToWide(key);
+        for (auto& cat : settings.categories) {
+            if (cat.id == id) return &cat;
         }
         return nullptr;
     };
@@ -699,14 +1087,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             return;
         }
         if (key == "__override__") {
-            std::wstring ext = ToLowerCopy(FromSlint(ui->get_override_ext()));
-            while (!ext.empty() && iswspace(ext.front())) ext.erase(ext.begin());
-            while (!ext.empty() && iswspace(ext.back())) ext.pop_back();
+            std::wstring ext = NormalizeCategoryExtension(FromSlint(ui->get_override_ext()));
             if (ext.empty()) {
                 ui->set_status_text("Enter a file extension (such as .psd or .jxl) first.");
                 return;
             }
-            if (ext[0] != L'.') ext = L"." + ext;
             bool updated = false;
             for (auto& pair : settings.imageExtensionViewers) {
                 if (pair.first == ext) { pair.second = path; updated = true; break; }
@@ -717,14 +1102,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             return;
         }
         if (auto* cat = findCategory(key)) {
-            for (const auto& existing : cat->paths) {
+            for (const auto& existing : cat->apps) {
                 if (_wcsicmp(existing.c_str(), path.c_str()) == 0) {
                     ui->set_status_text(slint::SharedString(WideToUtf8(FriendlyExeDisplayName(path)) + " is already in this category."));
                     return;
                 }
             }
-            cat->paths.push_back(path);
-            RebuildCategoryUi(*cat, *ui);
+            cat->apps.push_back(path);
+            RebuildCategoryModels(*ui, settings, appRows);
             ui->set_status_text(slint::SharedString("Added " + WideToUtf8(FriendlyExeDisplayName(path)) + " (click Save settings to apply)."));
         }
     };
@@ -752,6 +1137,65 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 });
             }).detach();
         }
+    };
+
+    auto refreshEditIconPreview = [&]() {
+        bool ok = false;
+        slint::Image img;
+        if (editState.iconValue == L"custom") {
+            img = LoadImageFileToSlint(editState.iconSourcePath, &ok);
+        } else {
+            PewCategory temp;
+            temp.icon = editState.iconValue;
+            temp.color = editState.colorHex;
+            img = LoadCategoryIcon(temp, &ok);
+        }
+        ui->set_edit_icon_image(ok ? img : slint::Image{});
+        ui->set_edit_has_icon(ok);
+    };
+
+    auto fillEditUi = [&](const PewCategory& cat, bool isNew) {
+        editState.id = cat.id;
+        editState.isNew = isNew;
+        editState.colorHex = cat.color;
+        editState.iconSourcePath.clear();
+
+        ui->set_edit_title(isNew ? "New category" : "Edit category");
+        ui->set_edit_name(isNew ? slint::SharedString("") : ToSlint(cat.name));
+        ui->set_edit_extensions(isNew ? slint::SharedString("") : ToSlint(JoinExtensions(cat.extensions, L", ")));
+        ui->set_edit_preview_index(FindPreviewIndex(cat.preview));
+
+        auto colorModel = std::make_shared<slint::VectorModel<slint::SharedString>>();
+        int colorIndex = -1;
+        for (size_t i = 0; i < kColorOptionCount; ++i) {
+            colorModel->push_back(ToSlint(kColorOptions[i].name));
+            if (_wcsicmp(kColorOptions[i].hex, cat.color.c_str()) == 0) colorIndex = static_cast<int>(i);
+        }
+        if (colorIndex < 0) {
+            colorIndex = static_cast<int>(kColorOptionCount);
+            colorModel->push_back(ToSlint(L"Custom " + cat.color));
+        }
+        ui->set_color_options(colorModel);
+        ui->set_edit_color_index(colorIndex);
+        ui->set_edit_color(ToSlintColor(cat.color));
+
+        auto iconModel = std::make_shared<slint::VectorModel<slint::SharedString>>();
+        for (const auto& opt : kIconOptions) iconModel->push_back(ToSlint(opt.label));
+        iconModel->push_back(slint::SharedString("Custom image..."));
+        ui->set_icon_options(iconModel);
+
+        editState.iconSourcePath.clear();
+        if (IsPewIconPathValue(cat.icon)) {
+            editState.iconValue = L"custom";
+            editState.iconSourcePath = cat.icon;
+            editState.iconIndex = kCustomIconIndex;
+        } else {
+            editState.iconIndex = FindIconOptionIndex(cat.icon);
+            editState.iconValue = kIconOptions[editState.iconIndex].key;
+        }
+        ui->set_edit_icon_index(editState.iconIndex);
+        refreshEditIconPreview();
+        ui->set_edit_open(true);
     };
 
     ui->on_open_app_picker([&](slint::SharedString kind) {
@@ -782,22 +1226,197 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         applyChosenExe(key, chosen);
     });
 
-    ui->on_make_default_app([&](slint::SharedString catKey, int idx) {
+    ui->on_make_default_app([&](slint::SharedString catKey, int rowIdx) {
         auto* cat = findCategory(std::string(catKey.data(), catKey.size()));
-        if (!cat || idx <= 0 || idx >= static_cast<int>(cat->paths.size())) return;
-        std::wstring chosen = cat->paths[idx];
-        cat->paths.erase(cat->paths.begin() + idx);
-        cat->paths.insert(cat->paths.begin(), chosen);
-        RebuildCategoryUi(*cat, *ui);
+        if (!cat) return;
+        if (rowIdx <= 0 || rowIdx >= static_cast<int>(cat->apps.size())) return;
+        size_t appIdx = static_cast<size_t>(rowIdx);
+        std::wstring chosen = cat->apps[appIdx];
+        cat->apps.erase(cat->apps.begin() + static_cast<std::ptrdiff_t>(appIdx));
+        cat->apps.insert(cat->apps.begin(), chosen);
+        RebuildCategoryModels(*ui, settings, appRows);
         ui->set_status_text(slint::SharedString(WideToUtf8(FriendlyExeDisplayName(chosen)) + " set as double-click default (click Save settings)."));
     });
 
-    ui->on_remove_assigned_app([&](slint::SharedString catKey, int idx) {
+    ui->on_remove_assigned_app([&](slint::SharedString catKey, int rowIdx) {
         auto* cat = findCategory(std::string(catKey.data(), catKey.size()));
-        if (!cat || idx < 0 || idx >= static_cast<int>(cat->paths.size())) return;
-        cat->paths.erase(cat->paths.begin() + idx);
-        RebuildCategoryUi(*cat, *ui);
+        if (!cat) return;
+        if (rowIdx < 0 || rowIdx >= static_cast<int>(cat->apps.size())) return;
+        size_t appIdx = static_cast<size_t>(rowIdx);
+        cat->apps.erase(cat->apps.begin() + static_cast<std::ptrdiff_t>(appIdx));
+        RebuildCategoryModels(*ui, settings, appRows);
         ui->set_status_text("Removed app from category (click Save settings to apply).");
+    });
+
+    ui->on_new_category([&]() {
+        PewCategory cat;
+        int n = 1;
+        bool used = true;
+        while (used) {
+            cat.id = L"custom-" + std::to_wstring(n++);
+            used = false;
+            for (const auto& existing : settings.categories) {
+                if (existing.id == cat.id) { used = true; break; }
+            }
+        }
+        cat.name = L"";
+        cat.preview = L"auto";
+        cat.color = L"#6366f1";
+        cat.icon = L"txt";
+        cat.badge = L"TXT";
+        cat.glyph = L"Aa";
+        fillEditUi(cat, true);
+    });
+
+    ui->on_edit_category([&](slint::SharedString catKey) {
+        auto* cat = findCategory(std::string(catKey.data(), catKey.size()));
+        if (!cat) return;
+        fillEditUi(*cat, false);
+    });
+
+    ui->on_delete_category([&](slint::SharedString catKey) {
+        std::string key(catKey.data(), catKey.size());
+        auto* cat = findCategory(key);
+        if (!cat) return;
+        std::wstring catId = cat->id;
+        std::wstring prompt = L"Delete category \"" + cat->name + L"\"?\nIts file types keep their current Windows apps until you save.";
+        if (MessageBoxW(GetSettingsHwnd(), prompt.c_str(), L"PewView", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+        settings.categories.erase(std::remove_if(settings.categories.begin(), settings.categories.end(),
+            [&](const PewCategory& c) { return c.id == catId; }), settings.categories.end());
+        RebuildCategoryModels(*ui, settings, appRows);
+        ui->set_status_text("Category deleted (click Save settings to apply).");
+    });
+
+    ui->on_edit_color_changed([&](slint::SharedString label) {
+        std::wstring text = FromSlint(label);
+        for (size_t i = 0; i < kColorOptionCount; ++i) {
+            if (text == kColorOptions[i].name) {
+                editState.colorHex = kColorOptions[i].hex;
+                ui->set_edit_color(ToSlintColor(editState.colorHex));
+                refreshEditIconPreview();
+                return;
+            }
+        }
+        // "Custom #rrggbb" entry keeps its hex color
+        auto hash = text.find(L'#');
+        if (hash != std::wstring::npos) {
+            uint32_t rgb = 0;
+            if (ParseHexColor(text.substr(hash), rgb)) {
+                editState.colorHex = text.substr(hash);
+                ui->set_edit_color(ToSlintColor(editState.colorHex));
+                refreshEditIconPreview();
+            }
+        }
+    });
+
+    ui->on_edit_icon_changed([&](slint::SharedString label) {
+        std::wstring text = FromSlint(label);
+        if (text == L"Custom image...") {
+            std::wstring chosen = BrowseImageDialog();
+            if (chosen.empty()) {
+                ui->set_edit_icon_index(editState.iconIndex);
+                return;
+            }
+            editState.iconValue = L"custom";
+            editState.iconSourcePath = chosen;
+            editState.iconIndex = kCustomIconIndex;
+            bool ok = false;
+            slint::Image img = LoadImageFileToSlint(chosen, &ok);
+            ui->set_edit_icon_image(ok ? img : slint::Image{});
+            ui->set_edit_has_icon(ok);
+            if (!ok) ui->set_status_text("Could not load that image.");
+        } else {
+            for (size_t i = 0; i < kIconOptionCount; ++i) {
+                if (text == kIconOptions[i].label) {
+                    editState.iconIndex = static_cast<int>(i);
+                    editState.iconValue = kIconOptions[i].key;
+                    editState.iconSourcePath.clear();
+                    refreshEditIconPreview();
+                    break;
+                }
+            }
+        }
+        ui->set_edit_icon_index(editState.iconIndex);
+    });
+
+    ui->on_cancel_category([&]() {
+        ui->set_edit_open(false);
+    });
+
+    ui->on_save_category([&]() {
+        std::wstring name = TrimWide(FromSlint(ui->get_edit_name()));
+        if (name.empty()) {
+            ui->set_status_text("Enter a category name.");
+            return;
+        }
+        auto exts = ParseExtensionsInput(FromSlint(ui->get_edit_extensions()));
+        if (exts.empty()) {
+            ui->set_status_text("Enter at least one file type (for example .txt).");
+            return;
+        }
+        int pIdx = ui->get_edit_preview_index();
+        if (pIdx < 0 || pIdx >= static_cast<int>(kPreviewOptionCount)) pIdx = 0;
+        std::wstring preview = kPreviewOptions[pIdx].key;
+
+        uint32_t rgb = 0;
+        std::wstring color = ParseHexColor(editState.colorHex, rgb) ? editState.colorHex : L"#6366f1";
+        {
+            wchar_t buf[16];
+            swprintf(buf, 16, L"#%06x", static_cast<unsigned>(rgb & 0xFFFFFFu));
+            color = buf;
+        }
+
+        std::wstring iconValue;
+        if (editState.iconValue == L"custom") {
+            if (editState.iconSourcePath.empty() || !FileExists(editState.iconSourcePath)) {
+                ui->set_status_text("Choose an icon image first.");
+                return;
+            }
+            std::wstring icoPath = GetIconsDir() + L"\\cat-" + editState.id + L".ico";
+            if (!ConvertImageToIco(editState.iconSourcePath, icoPath)) {
+                ui->set_status_text("Could not use that image as an icon.");
+                return;
+            }
+            iconValue = icoPath;
+        } else {
+            iconValue = editState.iconValue;
+        }
+
+        PewCategory* existing = findCategory(WideToUtf8(editState.id));
+        std::wstring oldPreview = existing ? existing->preview : L"";
+        std::wstring oldBadge = existing ? existing->badge : L"";
+        std::wstring oldGlyph = existing ? existing->glyph : L"";
+
+        PewCategory cat;
+        if (existing) cat = *existing;
+        cat.id = editState.id;
+        cat.name = name;
+        cat.extensions = exts;
+        cat.preview = preview;
+        cat.color = color;
+        cat.icon = iconValue;
+        if (preview != oldPreview || oldBadge.empty()) cat.badge = DefaultBadgeForPreview(preview);
+        else cat.badge = oldBadge;
+        if (preview != oldPreview || oldGlyph.empty()) cat.glyph = DefaultGlyphForPreview(preview);
+        else cat.glyph = oldGlyph;
+
+        // Each file type belongs to one category: move it out of any other category.
+        for (auto& other : settings.categories) {
+            if (other.id == cat.id) continue;
+            other.extensions.erase(std::remove_if(other.extensions.begin(), other.extensions.end(),
+                [&](const std::wstring& e) { return std::find(exts.begin(), exts.end(), e) != exts.end(); }),
+                other.extensions.end());
+        }
+
+        if (existing) {
+            *existing = cat;
+        } else {
+            settings.categories.push_back(cat);
+        }
+        SanitizeCategories(settings.categories);
+        RebuildCategoryModels(*ui, settings, appRows);
+        ui->set_edit_open(false);
+        ui->set_status_text("Category saved (click Save settings to apply).");
     });
 
     ui->on_add_override_via_picker([&]() {
@@ -822,7 +1441,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     });
 
     ui->on_test_preview([&]() {
-        std::wstring path = BrowseTestFileDialog();
+        std::wstring path = BrowseTestFileDialog(settings);
         if (path.empty()) return;
 
         auto t0 = std::chrono::steady_clock::now();
@@ -923,28 +1542,86 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     });
 
     ui->on_reset_defaults([&]() {
-        if (MessageBoxW(GetSettingsHwnd(), L"Reset all PewView settings to defaults?", L"PewView", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+        if (MessageBoxW(GetSettingsHwnd(), L"Reset all PewView settings to defaults? Custom categories will be removed.", L"PewView", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
         settings = PewSettings{};
+        settings.categories = LoadDefaultCategories();
         ApplyDefaultsIfEmpty(settings);
-        SyncUiFromSettings(*ui, settings, categories);
+        SyncUiFromSettings(*ui, settings, appRows);
         SavePewSettings(settings);
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+        std::string newSig = RegistrationSignature(settings.categories);
+        if (newSig != savedRegSignature) {
+            savedRegSignature = newSig;
+            launchSetup(L"--register", true);
+        }
         ui->set_status_text("Reset to defaults.");
     });
 
     ui->on_save_settings([&]() {
-        SyncSettingsFromState(*ui, settings, categories);
+        settings.pdfBadgeStyle = (ui->get_pdf_badge_index() == 1) ? PdfBadgeStyle::BottomRightPill
+            : ((ui->get_pdf_badge_index() == 2) ? PdfBadgeStyle::BorderOnly : PdfBadgeStyle::TopRightPill);
+        settings.htmlRenderedMode = (ui->get_html_mode_index() == 1);
+        SanitizePewSettings(settings);
+        RebuildCategoryModels(*ui, settings, appRows);
         if (SavePewSettings(settings)) {
             SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
             bool needRefresh = (settings.htmlRenderedMode != savedHtmlMode) || (settings.pdfBadgeStyle != savedBadgeStyle);
             savedHtmlMode = settings.htmlRenderedMode;
             savedBadgeStyle = settings.pdfBadgeStyle;
-            ui->set_status_text("Settings saved. Explorer cache notified.");
+            std::string newSig = RegistrationSignature(settings.categories);
+            bool needRegister = newSig != savedRegSignature;
+            savedRegSignature = newSig;
+            if (needRegister) {
+                ui->set_status_text("Settings saved. Registering categories in Explorer...");
+                launchSetup(L"--register", true);
+            } else {
+                ui->set_status_text("Settings saved. Explorer cache notified.");
+            }
             if (needRefresh && MessageBoxW(GetSettingsHwnd(), L"Preview style changed. Refresh Windows Explorer's thumbnail cache now?", L"PewView", MB_YESNO | MB_ICONQUESTION) == IDYES) {
                 launchSetup(L"--refresh-thumbnails", false);
             }
         } else {
             ui->set_status_text("Could not save settings.json.");
+        }
+    });
+
+    ui->on_export_settings([&]() {
+        std::wstring path = BrowseSaveSettingsDialog();
+        if (path.empty()) return;
+        if (SavePewSettingsToFile(settings, path, true)) {
+            ui->set_status_text(slint::SharedString("Settings exported to " + WideToUtf8(path)));
+        } else {
+            ui->set_status_text("Could not export settings to that file.");
+        }
+    });
+
+    ui->on_import_settings([&]() {
+        std::wstring path = BrowseLoadSettingsDialog();
+        if (path.empty()) return;
+        PewSettings imported;
+        std::wstring error;
+        if (!ImportPewSettingsFromFile(path, imported, error)) {
+            MessageBoxW(GetSettingsHwnd(), error.c_str(), L"Import settings", MB_OK | MB_ICONERROR);
+            return;
+        }
+        ApplyDefaultsIfEmpty(imported);
+        settings = std::move(imported);
+        SyncUiFromSettings(*ui, settings, appRows);
+        if (!SavePewSettings(settings)) {
+            ui->set_status_text("Imported settings could not be saved.");
+            return;
+        }
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+        savedHtmlMode = settings.htmlRenderedMode;
+        savedBadgeStyle = settings.pdfBadgeStyle;
+        std::string newSig = RegistrationSignature(settings.categories);
+        bool needRegister = newSig != savedRegSignature;
+        savedRegSignature = newSig;
+        if (needRegister) {
+            ui->set_status_text("Settings imported. Registering categories in Explorer...");
+            launchSetup(L"--register", true);
+        } else {
+            ui->set_status_text("Settings imported and saved.");
         }
     });
 
@@ -965,9 +1642,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             bool networkOk = false;
             std::string body;
 
-            HINTERNET hSession = WinHttpOpen(L"PewView/2.0.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
+            HINTERNET hSession = WinHttpOpen(L"PewView/2.1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
             if (!hSession) {
-                hSession = WinHttpOpen(L"PewView/2.0.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, nullptr, nullptr, 0);
+                hSession = WinHttpOpen(L"PewView/2.1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, nullptr, nullptr, 0);
             }
             if (hSession) {
                 WinHttpSetTimeouts(hSession, 4000, 4000, 4000, 6000);
@@ -976,7 +1653,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                     HINTERNET hReq = WinHttpOpenRequest(hConn, L"GET", L"/repos/MaxHartner/PewView/releases/latest",
                         nullptr, nullptr, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
                     if (hReq) {
-                        WinHttpAddRequestHeaders(hReq, L"Accept: application/vnd.github+json\r\nUser-Agent: PewView/2.0.0\r\n",
+                        WinHttpAddRequestHeaders(hReq, L"Accept: application/vnd.github+json\r\nUser-Agent: PewView/2.1.0\r\n",
                             static_cast<DWORD>(-1), WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
                         if (WinHttpSendRequest(hReq, nullptr, 0, nullptr, 0, 0, 0) && WinHttpReceiveResponse(hReq, nullptr)) {
                             networkOk = true;
@@ -1017,7 +1694,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 }
                 if (httpStatus == 404) {
                     w.set_show_update_link(false);
-                    w.set_update_banner("No published GitHub release found yet. Your local build (v2.0.0) is the newest.");
+                    w.set_update_banner("No published GitHub release found yet. Your local build (v2.1.0) is the newest.");
                     w.set_status_text("No published online release found.");
                     return;
                 }
@@ -1047,7 +1724,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                     std::string msg = "Your local version (v" + std::string(kAppVersion) + ") is newer than the latest online release (" + tag + ").";
                     w.set_update_banner(slint::SharedString(msg));
                     w.set_show_update_link(false);
-                    w.set_status_text(slint::SharedString("Up to date (local v2.0.0 > online " + tag + ")."));
+                    w.set_status_text(slint::SharedString("Up to date (local v2.1.0 > online " + tag + ")."));
                 } else {
                     std::string msg = "You are running the latest version (v" + std::string(kAppVersion) + ").";
                     w.set_update_banner(slint::SharedString(msg));
@@ -1064,7 +1741,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
     ui->on_about_pewview([&]() {
         MessageBoxW(GetSettingsHwnd(),
-            L"PewView v2.0.0 (100% Native C++17)\n"
+            L"PewView v2.1.0 (100% Native C++17)\n"
             L"Zero-.NET Windows Explorer thumbnails, InfoTips, file icons & expandable multi-app menu.\n\n"
             L"Powered by Slint UI, libvips, PDFium, and WebView2.\n"
             L"Licensed under GNU GPL v2.0 or later.",

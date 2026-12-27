@@ -54,6 +54,9 @@ Copy-Item (Join-Path $root "third_party\webview2\WebView2Loader.dll") $stage -Fo
 Copy-Item (Join-Path $root "third_party\vips\vips-dev-8.19\bin\*.dll") $stage -Force
 Copy-Item (Join-Path $root "third_party\vips\vips-dev-8.19\bin\vips-modules-8.19") (Join-Path $stage "vips-modules-8.19") -Recurse -Force
 
+# Default category presets (edit this file to change built-in presets)
+Copy-Item (Join-Path $root "assets\categories.json") $stage -Force
+
 # Icons
 Copy-Item (Join-Path $root "assets\pewview-*.ico") $iconsStage -Force
 

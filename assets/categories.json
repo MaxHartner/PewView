@@ -1,0 +1,94 @@
+{
+  "categories": [
+    {
+      "id": "pdf",
+      "name": "PDF documents",
+      "extensions": [".pdf"],
+      "icon": "pdf",
+      "color": "#dc2626",
+      "preview": "pdf",
+      "badge": "PDF",
+      "glyph": ""
+    },
+    {
+      "id": "text",
+      "name": "Plain text & logs",
+      "extensions": [".txt", ".text", ".log", ".nfo", ".csv", ".tsv", ".ini", ".cfg", ".conf", ".properties", ".srt", ".vtt", ".lrc", ".asc", ".me", ".diff", ".patch", ".jsonl", ".ndjson"],
+      "icon": "txt",
+      "color": "#10b981",
+      "preview": "text",
+      "badge": "TXT",
+      "glyph": "Aa"
+    },
+    {
+      "id": "code",
+      "name": "Code & config",
+      "extensions": [".json", ".jsonc", ".yaml", ".yml", ".toml", ".md", ".markdown", ".css", ".js", ".mjs", ".cjs", ".sql", ".py", ".pyw", ".pyi", ".java", ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx", ".cs", ".go", ".rs", ".rb", ".php", ".swift", ".kt", ".kts", ".scala", ".lua", ".pl", ".pm", ".r", ".dart", ".ts", ".tsx", ".jsx", ".vue", ".svelte", ".scss", ".sass", ".less", ".graphql", ".gql", ".proto", ".bat", ".cmd", ".ps1", ".psm1", ".sh", ".bash", ".zsh", ".fish", ".cmake", ".gradle", ".groovy", ".vb", ".asm", ".s", ".tex", ".elm", ".ex", ".exs", ".erl", ".hs", ".ml", ".nim", ".zig", ".jl", ".fs", ".fsx", ".clj", ".cljs", ".pas", ".sol", ".tf", ".hcl"],
+      "icon": "code",
+      "color": "#6366f1",
+      "preview": "auto",
+      "badge": "CODE",
+      "glyph": "</>"
+    },
+    {
+      "id": "xml",
+      "name": "XML files",
+      "extensions": [".xml", ".xsl", ".xslt", ".xsd", ".plist", ".csproj", ".vbproj", ".vcxproj", ".xaml", ".resx"],
+      "icon": "xml",
+      "color": "#f97316",
+      "preview": "xml",
+      "badge": "XML",
+      "glyph": "</>"
+    },
+    {
+      "id": "html",
+      "name": "HTML pages",
+      "extensions": [".html", ".htm", ".xhtml"],
+      "icon": "html",
+      "color": "#e34f26",
+      "preview": "html",
+      "badge": "HTML",
+      "glyph": "< >"
+    },
+    {
+      "id": "raster",
+      "name": "Raster images",
+      "extensions": [".png", ".jpg", ".jpeg", ".jpe", ".jfif", ".bmp", ".dib", ".tif", ".tiff", ".tga", ".psd", ".qoi", ".ppm", ".pgm", ".pbm", ".pnm", ".pcx", ".xbm", ".xpm", ".wbmp", ".ico", ".cur"],
+      "icon": "image",
+      "color": "#0ea5e9",
+      "preview": "image",
+      "badge": "IMG",
+      "glyph": ""
+    },
+    {
+      "id": "vector",
+      "name": "Vector graphics",
+      "extensions": [".svg", ".svgz"],
+      "icon": "image",
+      "color": "#8b5cf6",
+      "preview": "image",
+      "badge": "SVG",
+      "glyph": ""
+    },
+    {
+      "id": "web",
+      "name": "Web & animated images",
+      "extensions": [".webp", ".gif"],
+      "icon": "image",
+      "color": "#14b8a6",
+      "preview": "image",
+      "badge": "IMG",
+      "glyph": ""
+    },
+    {
+      "id": "modern",
+      "name": "Modern & HDR images",
+      "extensions": [".jxl", ".avif", ".heic", ".heif", ".exr", ".hdr", ".dds"],
+      "icon": "image",
+      "color": "#f43f5e",
+      "preview": "image",
+      "badge": "IMG",
+      "glyph": ""
+    }
+  ]
+}

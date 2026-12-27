@@ -37,16 +37,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     }
 
     auto settings = LoadPewSettings();
-    auto kind = DetectFileKind(filePath);
-    std::wstring target;
-    const wchar_t* missingLabel = L"PDF";
-
-    auto firstNonEmpty = [](std::initializer_list<std::wstring> list) -> std::wstring {
-        for (const auto& s : list) {
-            if (!s.empty() && !IsPewViewExecutable(s) && FileExists(s)) return s;
-        }
-        return {};
-    };
+    const PewCategory* category = nullptr;
+    std::wstring preview = ResolveFilePreview(settings, filePath, &category);
 
     auto universalBrowser = [&]() {
         return FindFirstExistingPath({
@@ -57,50 +49,48 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         });
     };
 
-    switch (kind) {
-        case PewFileKind::Xml:
-            target = firstNonEmpty({ settings.xmlViewer, ReadDetectedDefaultViewer(L"Xml"), SystemAppPath(L"notepad.exe") });
-            missingLabel = L"XML";
-            break;
-        case PewFileKind::Html:
-            target = firstNonEmpty({ settings.htmlViewer, ReadDetectedDefaultViewer(L"Html"), settings.pdfViewer, universalBrowser(), SystemAppPath(L"notepad.exe") });
-            missingLabel = L"HTML";
-            break;
-        case PewFileKind::Json:
-        case PewFileKind::Yaml:
-        case PewFileKind::Toml:
-        case PewFileKind::Markdown:
-        case PewFileKind::Css:
-        case PewFileKind::JavaScript:
-        case PewFileKind::Sql:
-            target = firstNonEmpty({ settings.codeViewer, ReadDetectedDefaultViewer(L"Code"), settings.xmlViewer, SystemAppPath(L"notepad.exe") });
-            missingLabel = L"code";
-            break;
-        case PewFileKind::ImageFast:
-        case PewFileKind::ImageMagick: {
-            std::wstring ext = GetFileExtensionLower(filePath);
-            const wchar_t* detKey = L"Image";
-            if (ext == L".svg" || ext == L".svgz") detKey = L"Vector";
-            else if (ext == L".webp" || ext == L".gif") detKey = L"Web";
-            else if (ext == L".jxl" || ext == L".avif" || ext == L".heic" || ext == L".heif" || ext == L".exr" || ext == L".hdr" || ext == L".dds") detKey = L"Modern";
-            target = firstNonEmpty({ ResolveImageViewer(settings, filePath), ReadDetectedDefaultViewer(detKey), settings.imageViewer, ReadDetectedDefaultViewer(L"Image"), SystemAppPath(L"mspaint.exe") });
-            missingLabel = L"image";
+    std::vector<std::wstring> candidates;
+    auto add = [&](const std::wstring& p) {
+        if (p.empty() || IsPewViewExecutable(p)) return;
+        candidates.push_back(p);
+    };
+
+    // 1. Category apps (and explicit overrides) in user order
+    for (const auto& p : ResolveAllViewers(settings, filePath)) add(p);
+    // 2. Detected Windows defaults for this category / preview type
+    if (category) {
+        add(GetLegacyPrimaryViewer(settings, category->id));
+        add(ReadDetectedDefaultViewer(DetectedDefaultsKeyForCategory(category->id).c_str()));
+    }
+    if (const PewCategory* samePreview = FindCategoryByPreview(settings, preview)) {
+        if (samePreview != category) {
+            for (const auto& p : samePreview->apps) add(p);
+        }
+    }
+    add(ReadDetectedDefaultViewer(DetectedDefaultsKeyForPreview(preview).c_str()));
+    // 3. Legacy single-app settings fields
+    if (preview == L"pdf") add(settings.pdfViewer);
+    else if (preview == L"xml") add(settings.xmlViewer);
+    else if (preview == L"html") add(settings.htmlViewer);
+    else if (preview == L"text") add(settings.textViewer);
+    else if (preview == L"image") add(ResolveImageViewer(settings, filePath));
+    else add(settings.codeViewer);
+    // 4. Built-in Windows fallbacks
+    if (preview == L"pdf" || preview == L"html") add(universalBrowser());
+    else if (preview == L"image") add(SystemAppPath(L"mspaint.exe"));
+    add(SystemAppPath(L"notepad.exe"));
+
+    std::wstring target;
+    for (const auto& candidate : candidates) {
+        if (!IsPewViewExecutable(candidate) && FileExists(candidate)) {
+            target = candidate;
             break;
         }
-        default:
-            target = firstNonEmpty({ settings.pdfViewer, ReadDetectedDefaultViewer(L"Pdf"), universalBrowser() });
-            missingLabel = L"PDF";
-            break;
     }
 
-    if (target.empty() || IsPewViewExecutable(target)) {
-        std::wstring msg = std::wstring(L"No non-PewView ") + missingLabel + L" viewer is configured in PewView Settings.";
-        MessageBoxW(nullptr, msg.c_str(), L"PewView", MB_OK | MB_ICONERROR);
-        return 1;
-    }
-
-    if (!FileExists(target)) {
-        std::wstring msg = std::wstring(L"The configured ") + missingLabel + L" viewer could not be found:\n" + target;
+    std::wstring missingLabel = category ? category->name : (preview != L"none" ? preview : L"file");
+    if (target.empty()) {
+        std::wstring msg = L"No viewer is set for " + missingLabel + L" in PewView Settings.";
         MessageBoxW(nullptr, msg.c_str(), L"PewView", MB_OK | MB_ICONERROR);
         return 1;
     }

@@ -1,9 +1,17 @@
 cmake_minimum_required(VERSION 3.20)
 project(PewViewNative LANGUAGES CXX)
 
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../assets/categories.json" PEW_CATEGORIES_JSON)
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/../assets/DefaultCategories.hpp.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/DefaultCategories.generated.hpp"
+    @ONLY
+)
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_WIN32_EXECUTABLE OFF)
+include_directories("${CMAKE_CURRENT_BINARY_DIR}")
 
 add_library(PewView.NativeShell SHARED PewView.NativeShell.cpp)
 set_target_properties(PewView.NativeShell PROPERTIES PREFIX "")
@@ -22,7 +30,7 @@ add_executable(PewView.NativeSetup PewView.NativeSetup.cpp)
 set_property(TARGET PewView.NativeSetup PROPERTY LINK_FLAGS "-Wl,--subsystem,windows")
 target_sources(PewView.NativeSetup PRIVATE PewView.NativeSetup.rc)
 target_compile_definitions(PewView.NativeSetup PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN)
-target_link_libraries(PewView.NativeSetup PRIVATE advapi32 shell32 shlwapi ole32 uuid)
+target_link_libraries(PewView.NativeSetup PRIVATE advapi32 shell32 shlwapi ole32 uuid gdiplus)
 target_link_options(PewView.NativeSetup PRIVATE -static -static-libgcc -static-libstdc++)
 
 add_executable(PewView.NativeProbe PewView.NativeProbe.cpp)

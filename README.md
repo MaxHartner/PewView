@@ -2,14 +2,16 @@
 
 ![PewView icon](assets/pewview.png)
 
-**PewView** adds fast Windows Explorer thumbnails, InfoTip hover details, an expandable multi-app context submenu, and 11 dedicated file-type icons for **PDF**, **XML**, **HTML**, **Code & SQL** (`.sql`, `.json`, `.yaml`, `.yml`, `.toml`, `.md`, `.css`, `.js`), and **30+ image formats** (`.webp`, `.jxl`, `.avif`, `.heic`, `.svg`, `.png`, `.jpg`, `.qoi`, `.psd`, `.exr`, `.hdr`, `.tga`, `.tiff`, `.gif`, `.bmp`, and more) while letting you open each type in your preferred app(s).
+**PewView** adds fast Windows Explorer thumbnails, InfoTip hover details, an expandable multi-app context submenu, and 13 dedicated file-type icons for **PDF**, **Plain Text** (`.txt`, `.text`, `.log`, `.nfo`, `.csv`, `.tsv`, `.ini`, `.cfg`, `.conf`, `.properties`, `.srt`, `.vtt`, `.lrc`, `.asc`, `.me`, `.diff`, `.patch`, `.jsonl`, `.ndjson`), **XML** (`.xml`, `.xsl`, `.xslt`, `.xsd`, `.plist`, `.csproj`, `.vbproj`, `.vcxproj`, `.xaml`, `.resx`), **HTML** (`.html`, `.htm`, `.xhtml`), **Code & Config** (`.sql`, `.json`, `.jsonc`, `.yaml`, `.yml`, `.toml`, `.md`, `.markdown`, `.css`, `.js`, `.mjs`, `.cjs`, plus source/script formats such as `.py`, `.c`, `.h`, `.cpp`, `.cs`, `.java`, `.go`, `.rs`, `.ts`, `.tsx`, `.jsx`, `.rb`, `.php`, `.swift`, `.kt`, `.lua`, `.scss`, `.bat`, `.cmd`, `.ps1`, `.sh`, and more), and **30+ image formats** (`.webp`, `.jxl`, `.avif`, `.heic`, `.svg`, `.png`, `.jpg`, `.qoi`, `.psd`, `.exr`, `.hdr`, `.tga`, `.tiff`, `.gif`, `.bmp`, and more) while letting you open each type in your preferred app(s).
 
 - **PDF files**: Renders page 1 at **100% full aspect ratio** inside a crisp crimson-bordered card with a configurable **Top-Right Pill**, **Bottom-Right Pill**, or **Border Only** badge, using 2×/3× PDFium supersampling for razor-sharp thin lines.
-- **XML, HTML & Code/SQL**: Renders dark syntax-highlighted summary cards for **SQL**, **XML**, **HTML** (with selectable **Code summary** or live **WebView2** snapshot), **JSON**, **YAML**, **TOML**, **Markdown**, **CSS**, and **JavaScript** (`~1.3–1.5 ms` warm, in-process C++17).
+- **Plain Text preview & Code groups**: Plain text files (for Notepad/Zed quick opens) get their own **TXT** card, app group, and icon. The TXT card samples lines from the file (content-seeded, so each file looks different), wraps long lines by words, splits long unbroken words with an ellipsis, and shows `empty` / `binary file` / `> 50 MB file` for edge cases. Source code and scripts (for a full code editor) join the **Code & config** group with a **CODE** card and icon. XML, HTML, JSON/YAML/TOML/Markdown/CSS/JS/SQL keep their own cards.
+- **Custom categories (no updates needed)**: Every category — presets included — is config-driven. In **Settings > Categories** you can create categories, edit or delete any category, move file types between categories, choose the preview style (or turn previews off), pick a style color, and use a built-in icon or your own `.ico`/image file. The style color tints the card badge, the settings icon preview and the built-in Explorer file icon. Presets live in `categories.json` next to the app, and your active categories are stored in `settings.json`.
+- **Backup & transfer**: In **Settings > Tools**, **Export settings...** saves all categories, colors, apps, overrides and custom icons into one JSON file. **Import settings...** restores that file on this PC or on another PC. `settings.json` is saved atomically and keeps the previous version as `settings.json.bak`.
 - **Image files (grouped by category + per-extension overrides)**: Assign separate apps for **Raster/Pixel**, **Vector** (`.svg`/`.svgz`), **Web/Animated** (`.webp`/`.gif`), and **Modern/HDR** (`.jxl`/`.avif`/`.heic`/`.exr`/`.hdr`/`.dds`), plus per-extension overrides (e.g. `.psd`, `.jxl`). Native C++17 WIC handles standard formats in-process, with automatic multi-threaded `libvips` + ImageMagick fallback for modern/HDR formats.
 - **Expandable Context Submenu & InfoTip**: When PewView is the default app for a file type and **2+ apps** are assigned, double-clicking launches your **Default** app and right-clicking *(Windows 11: Show more options / `Shift+Right-click`)* shows an expandable **"Open with PewView >"** submenu listing the alternative apps with their icons. Hovering shows page count (PDF), image dimensions, or line count.
 - **Smart Windows Default Adoption & Anti-Loop Protection**: Fresh installs automatically inherit your existing Windows default browser, PDF reader, code editor, or image viewer (`AssocQueryStringW` + `OpenWithProgids`), with universal Windows fallbacks (`msedge.exe`, `notepad.exe`, `mspaint.exe`) and built-in guards so PewView never assigns or launches itself recursively.
-- **User-Friendly Tabbed Settings UI (Slint + C++17)**: Organized into 4 tabs (**Apps & Menu**, **Previews**, **Overrides**, **Test & Tools**) with a searchable **Visual App Picker** showing real app icons and friendly names, per-type multi-app + **`Make default`** controls, optional **Show paths** toggle, **Health Check** banner, **Live COM Preview & InfoTip** test, non-blocking SemVer **Check for updates**, Light/Dark theme sync, and automatic restore of prior file associations on uninstall.
+- **User-Friendly Tabbed Settings UI (Slint + C++17)**: Organized into 4 tabs (**Categories**, **Previews**, **Overrides**, **Tools**) with a searchable **Visual App Picker** showing real app icons and friendly names, per-category multi-app + **`Make default`** controls, optional **Show paths** toggle, **Health Check** banner, **Backup & transfer** export/import, **Live COM Preview & InfoTip** test, non-blocking SemVer **Check for updates**, Light/Dark theme sync, and automatic restore of prior file associations on uninstall.
 
 ---
 
@@ -27,10 +29,10 @@
 
 - **Distinct PDF thumbnails** — Crimson border + `PDF` header bar keeps page 1 100% unobstructed while distinguishing PDFs from images at a glance.
 - **Universal image format support** — Fast in-process WIC/QOI/TGA path for standard formats (`.png`, `.jpg`, `.bmp`, `.gif`, `.tiff`, `.qoi`, `.tga`) and `libvips` + `vips-magick` (`32 MB` cache limit, first-frame decoding) for `.webp`, `.jxl`, `.avif`, `.heic`, `.svg`, `.psd`, `.exr`, `.hdr`, `.dds`, and more.
-- **Stylized XML, HTML & Code/SQL code-card thumbnails** — Syntax-colored dark summary cards for `.sql`, `.json`, `.yaml`, `.toml`, `.md`, `.css`, `.js`, `.xml`, and `.html`.
-- **11 dedicated file-type icons** — Ships crisp `16×16`–`256×256` per-type `.ico` files (`pewview-pdf.ico`, `pewview-xml.ico`, `pewview-html.ico`, `pewview-image.ico`, `pewview-md.ico`, `pewview-json.ico`, `pewview-yaml.ico`, `pewview-toml.ico`, `pewview-css.ico`, `pewview-js.ico`, `pewview-sql.ico`) for Explorer non-preview views (preserving `.ico`/`.cur` self-icons).
+- **Stylized text & code cards** — Accent-colored dark summary cards for **TXT** (sampled line previews with word wrapping and edge-case handling), **CODE** (source/scripts), and **SQL**, **XML**, **HTML** (with selectable **Code summary** or live **WebView2** snapshot), **JSON**, **YAML**, **TOML**, **Markdown**, **CSS**, and **JavaScript**. Custom categories can set their own color, badge text, and preview style.
+- **13 dedicated file-type icons** — Ships crisp `16×16`–`256×256` per-type `.ico` files (`pewview-pdf.ico`, `pewview-txt.ico`, `pewview-code.ico`, `pewview-xml.ico`, `pewview-html.ico`, `pewview-image.ico`, `pewview-md.ico`, `pewview-json.ico`, `pewview-yaml.ico`, `pewview-toml.ico`, `pewview-css.ico`, `pewview-js.ico`, `pewview-sql.ico`) for Explorer non-preview views (preserving `.ico`/`.cur` self-icons). Built-in icons are recolored on registration to the category's **Style color**.
 - **Automatic cache-refresh prompt** — Saving a changed HTML preview mode notifies Explorer (`SHChangeNotify`) and offers an immediate thumbnail cache refresh so existing folders update right away.
-- **Native C++17 in-process rendering + concurrent zero-disk IPC** — `PewView.NativeShell.dll` renders **PDF** (lazy `pdfium.dll` + GDI+), **XML**, **HTML Code cards**, **Code/SQL cards**, and **WIC/QOI/TGA fast-path images** directly in-process with `0 MB` worker RAM, while `PewView.Launcher.exe` is pure Win32 C++17. Exotic image formats and WebView2 HTML snapshots use an on-demand **multi-client concurrent named-pipe worker** (`PewView.Diagnostics.exe --server`, dedicated WebView2 STA thread, exiting after 15s idle) that streams `32bppPArgb` pixels directly into a Win32 `CreateDIBSection` `HBITMAP` with zero temp files and fast-fail error propagation to avoid multi-second stalls.
+- **Native C++17 in-process rendering + concurrent zero-disk IPC** — `PewView.NativeShell.dll` renders **PDF** (lazy `pdfium.dll` + GDI+), **Plain Text**, **Code cards**, **XML**, **HTML Code cards**, and **WIC/QOI/TGA fast-path images** directly in-process with `0 MB` worker RAM, while `PewView.Launcher.exe` is pure Win32 C++17. Exotic image formats and WebView2 HTML snapshots use an on-demand **multi-client concurrent named-pipe worker** (`PewView.Diagnostics.exe --server`, dedicated WebView2 STA thread, exiting after 15s idle) that streams `32bppPArgb` pixels directly into a Win32 `CreateDIBSection` `HBITMAP` with zero temp files and fast-fail error propagation to avoid multi-second stalls.
 
 ---
 
@@ -66,21 +68,28 @@ Measured on Windows x64 (`256×256` thumbnails via direct COM `IThumbnailProvide
 1. Download **`PewView-Setup.exe`** from the latest [GitHub Release](../../releases/latest).
 2. Run **`PewView-Setup.exe`** and follow the Inno Setup wizard (elevated to register Explorer COM handlers in `HKLM`).
 3. **PewView Settings** opens automatically with your existing Windows defaults pre-filled:
-   - In **Apps & Menu**, click **`+ Add app`** on any file category to add programs with their icons and friendly names (or toggle **Show paths** / click `Browse .exe...`). Use **`Make default`** to choose which app opens on double-click; extra apps appear in Explorer's expandable **`Open with PewView >`** hover submenu.
-   - In **Previews**, customize your **PDF badge**, **HTML preview** mode, and enabled thumbnail categories.
-   - In **Overrides**, override individual image extensions (e.g. `.psd`, `.jxl`).
-   - Click **Save settings**.
+   - In **Categories**, click **`+ Add app`** on any file category to add programs with their icons and friendly names (or toggle **Show paths** / click `Browse .exe...`). Use **`Make default`** to choose which app opens on double-click; extra apps appear in Explorer's expandable **`Open with PewView >`** hover submenu. Use **`Edit`** or **`+ New category`** to change file types, preview style, style color, or icon for any category.
+   - In **Previews**, customize your **PDF badge** and **HTML preview** mode.
+   - In **Overrides**, send one extension (e.g. `.psd`, `.jxl`) straight to a specific app.
+   - In **Tools**, use **Export settings...** / **Import settings...** to back up or move your configuration, refresh Explorer thumbnails, check for updates, or uninstall.
+   - Click **Save settings**. Saving category changes registers the updated file types and icons automatically.
 4. *(Recommended for double-click forwarding, custom icons & cascading menu)* Click **Set PewView as Default App...** to assign `.pdf`, `.sql`, `.json`, `.md`, `.xml`, `.html`, or image extensions to PewView.
+
+### Backing Up & Moving Your Settings
+
+- **PewView Settings > Tools > Export settings...** writes one JSON file with all categories, colors, apps, overrides and custom icons. Keep it as a backup or copy it to another PC.
+- **PewView Settings > Tools > Import settings...** loads that file, saves it locally and registers the categories in Explorer. Viewer paths that do not exist on the new PC are skipped and filled with that PC's detected defaults.
+- Active settings live in `%LOCALAPPDATA%\PewView\settings.json`. Every save writes atomically and keeps the previous file as `settings.json.bak`.
 
 ### Refreshing Explorer's Thumbnail Cache
 
-- **PewView Settings > Test & Tools > Refresh Explorer thumbnails**, or
+- **PewView Settings > Tools > Refresh Explorer thumbnails**, or
 - `Start-Process "$env:LOCALAPPDATA\PewView\PewView.NativeSetup.exe" -ArgumentList '--refresh-thumbnails' -Verb RunAs -Wait`
 
 ### Uninstalling
 
 - Windows **Settings > Apps > Installed apps > PewView**, or
-- **PewView Settings > Test & Tools > Uninstall PewView**
+- **PewView Settings > Tools > Uninstall PewView**
 
 ---
 

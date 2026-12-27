@@ -374,13 +374,49 @@ public:
 
     HRESULT STDMETHODCALLTYPE Initialize(IStream* stream, DWORD) override {
         if (!stream) return E_INVALIDARG;
-        wchar_t temporaryPath[MAX_PATH];
-        if (!GetTempPathW(ARRAYSIZE(temporaryPath), temporaryPath) ||
-            !GetTempFileNameW(temporaryPath, L"pvw", 0, temporaryPath)) {
+        // Explorer supplies thumbnails through IStream. The stream name carries the
+        // real file name (for example "notes.txt"), so keep its extension on the
+        // temporary file. Category lookup and preview detection need that extension.
+        std::wstring ext = L".tmp";
+        {
+            STATSTG st{};
+            if (SUCCEEDED(stream->Stat(&st, STATFLAG_DEFAULT))) {
+                if (st.pwcsName && *st.pwcsName) {
+                    const wchar_t* pe = PathFindExtensionW(st.pwcsName);
+                    if (pe && pe[0] == L'.' && pe[1] != L'\0') {
+                        bool valid = true;
+                        size_t len = 0;
+                        for (const wchar_t* p = pe + 1; *p; ++p, ++len) {
+                            if (len >= 16 || !((*p >= L'a' && *p <= L'z') || (*p >= L'A' && *p <= L'Z')
+                                || (*p >= L'0' && *p <= L'9') || *p == L'_' || *p == L'-')) {
+                                valid = false;
+                                break;
+                            }
+                        }
+                        if (valid && len > 0) ext = pe;
+                    }
+                }
+                if (st.pwcsName) CoTaskMemFree(st.pwcsName);
+            }
+        }
+        wchar_t tempDir[MAX_PATH]{};
+        if (!GetTempPathW(ARRAYSIZE(tempDir), tempDir)) {
             return HRESULT_FROM_WIN32(GetLastError());
         }
-        HANDLE file = CreateFileW(temporaryPath, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
-            FILE_ATTRIBUTE_TEMPORARY, nullptr);
+        static LONG tempCounter = 0;
+        std::wstring temporaryPath;
+        HANDLE file = INVALID_HANDLE_VALUE;
+        for (int attempt = 0; attempt < 64; ++attempt) {
+            wchar_t name[64]{};
+            swprintf(name, ARRAYSIZE(name), L"pvw_%lu_%ld%ls",
+                static_cast<unsigned long>(GetCurrentProcessId()),
+                static_cast<long>(InterlockedIncrement(&tempCounter)), ext.c_str());
+            temporaryPath = std::wstring(tempDir) + name;
+            file = CreateFileW(temporaryPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                FILE_ATTRIBUTE_TEMPORARY, nullptr);
+            if (file != INVALID_HANDLE_VALUE) break;
+            if (GetLastError() != ERROR_FILE_EXISTS) return HRESULT_FROM_WIN32(GetLastError());
+        }
         if (file == INVALID_HANDLE_VALUE) return HRESULT_FROM_WIN32(GetLastError());
         char buffer[64 * 1024];
         HRESULT result = S_OK;
@@ -396,7 +432,7 @@ public:
         }
         CloseHandle(file);
         if (FAILED(result)) {
-            DeleteFileW(temporaryPath);
+            DeleteFileW(temporaryPath.c_str());
             return result;
         }
         temporaryFile_ = temporaryPath;
@@ -422,25 +458,54 @@ public:
         *alpha = WTSAT_ARGB;
 
         PewSettings settings = LoadPewSettingsCached();
-        PewFileKind kind = DetectFileKind(file_);
+        const PewCategory* category = nullptr;
+        std::wstring preview = ResolveFilePreview(settings, file_, &category);
+        if (preview == L"none") return E_FAIL;
+        PewFileKind kind = KindFromPreview(preview, file_);
+
+        detail::CardStyleOverride styleOverride;
+        uint32_t categoryAccent = 0;
+        if (category && ParseHexColor(category->color, categoryAccent)) {
+            categoryAccent &= 0xFFFFFFu;
+            // Explicit styles use the category color and badge. "auto" keeps the
+            // per-format theme, except for generic code/text cards whose built-in
+            // theme matches the category itself (so the color choice still applies).
+            bool explicitStyle = category->preview != L"auto";
+            bool autoGenericCard = category->preview == L"auto"
+                && (kind == PewFileKind::GenericCode || kind == PewFileKind::PlainText);
+            if ((explicitStyle || autoGenericCard) && preview != L"image" && preview != L"pdf") {
+                styleOverride.active = true;
+                styleOverride.accentRgb = categoryAccent;
+                if (explicitStyle) {
+                    styleOverride.badge = category->badge;
+                    styleOverride.glyph = category->glyph;
+                }
+            }
+        } else {
+            categoryAccent = 0xDC2626u;
+        }
+        auto accentGdiColor = [&]() {
+            return Gdiplus::Color(255, static_cast<BYTE>((categoryAccent >> 16) & 0xFF),
+                static_cast<BYTE>((categoryAccent >> 8) & 0xFF), static_cast<BYTE>(categoryAccent & 0xFF));
+        };
+
         if (kind == PewFileKind::Pdf) {
-            if (!settings.enablePdfThumbnails) return E_FAIL;
-            *bitmap = RenderPdfThumbnailNative(g_module, file_, static_cast<int>(cx), settings.pdfBadgeStyle);
+            std::wstring badge = (category && !category->badge.empty()) ? category->badge : L"PDF";
+            *bitmap = RenderPdfThumbnailNative(g_module, file_, static_cast<int>(cx), settings.pdfBadgeStyle,
+                category ? accentGdiColor() : Gdiplus::Color(255, 220, 38, 38), badge);
             if (*bitmap) {
                 LogMessage(L"GetThumbnail succeeded via native C++17 PDFium", false);
                 return S_OK;
             }
         } else if (kind == PewFileKind::Xml) {
-            if (!settings.enableXmlThumbnails) return E_FAIL;
-            *bitmap = RenderXmlThumbnailNative(file_, static_cast<int>(cx));
+            *bitmap = RenderXmlThumbnailNative(file_, static_cast<int>(cx), &styleOverride);
             if (*bitmap) {
                 LogMessage(L"GetThumbnail succeeded via native C++17 XML", false);
                 return S_OK;
             }
         } else if (kind == PewFileKind::Html) {
-            if (!settings.enableHtmlThumbnails) return E_FAIL;
             if (!settings.htmlRenderedMode) {
-                *bitmap = RenderHtmlCodeThumbnailNative(file_, static_cast<int>(cx));
+                *bitmap = RenderHtmlCodeThumbnailNative(file_, static_cast<int>(cx), &styleOverride);
                 if (*bitmap) {
                     LogMessage(L"GetThumbnail succeeded via native C++17 HTML CodeCard", false);
                     return S_OK;
@@ -448,22 +513,19 @@ public:
             }
         } else if (kind == PewFileKind::Json || kind == PewFileKind::Yaml || kind == PewFileKind::Toml
                    || kind == PewFileKind::Markdown || kind == PewFileKind::Css || kind == PewFileKind::JavaScript
-                   || kind == PewFileKind::Sql) {
-            if (!settings.enableCodeThumbnails) return E_FAIL;
-            *bitmap = RenderGenericCodeThumbnailNative(file_, kind, static_cast<int>(cx));
+                   || kind == PewFileKind::Sql || kind == PewFileKind::GenericCode || kind == PewFileKind::PlainText) {
+            *bitmap = RenderGenericCodeThumbnailNative(file_, kind, static_cast<int>(cx), &styleOverride);
             if (*bitmap) {
                 LogMessage(L"GetThumbnail succeeded via native C++17 CodeCard", false);
                 return S_OK;
             }
         } else if (kind == PewFileKind::ImageFast) {
-            if (!settings.enableImageThumbnails) return E_FAIL;
             *bitmap = RenderImageWicNative(file_, static_cast<int>(cx));
             if (*bitmap) {
                 LogMessage(L"GetThumbnail succeeded via native C++17 WIC", false);
                 return S_OK;
             }
         } else if (kind == PewFileKind::ImageMagick) {
-            if (!settings.enableImageThumbnails) return E_FAIL;
             auto ext = GetFileExtensionLower(file_);
             if (ext == L".qoi") {
                 *bitmap = RenderQoiNative(file_, static_cast<int>(cx));
@@ -728,7 +790,10 @@ public:
         *ppwszTip = nullptr;
 
         std::wstring tip;
-        PewFileKind kind = DetectFileKind(file_);
+        PewSettings settings = LoadPewSettingsCached();
+        std::wstring preview = ResolveFilePreview(settings, file_, nullptr);
+        if (preview == L"none") return E_FAIL;
+        PewFileKind kind = KindFromPreview(preview, file_);
         if (kind == PewFileKind::Pdf) {
             WIN32_FILE_ATTRIBUTE_DATA attr{};
             bool parseOk = GetFileAttributesExW(file_.c_str(), GetFileExInfoStandard, &attr)

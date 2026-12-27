@@ -9,6 +9,7 @@
 #include <objbase.h>
 #include <string>
 #include "NativeCommon.hpp"
+#include "NativeIconTint.hpp"
 
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "shell32.lib")
@@ -22,65 +23,56 @@ static const wchar_t* oldClsid = L"{C7C68C10-7D4D-4DF2-9E6B-6AB2A0DC7A01}";
 static const wchar_t* thumbnailId = L"{E357FCCD-A995-4576-B01F-234630154E96}";
 static const wchar_t* infoTipId = L"{00021500-0000-0000-C000-000000000046}";
 
-struct SupportedFileType {
-    const wchar_t* extension;
-    const wchar_t* progId;
-    const wchar_t* friendlyName;
-    const wchar_t* iconFileName;
-    bool registerProgIdAndIcon;
-};
+static bool FileExistsSetup(const std::wstring& path);
 
-static const SupportedFileType kSupportedTypes[] = {
-    { L".pdf",  L"PewView.Pdf",   L"PewView PDF",   L"pewview-pdf.ico",   true },
-    { L".xml",  L"PewView.Xml",   L"PewView XML",   L"pewview-xml.ico",   true },
-    { L".html", L"PewView.Html",  L"PewView HTML",  L"pewview-html.ico",  true },
-    { L".htm",  L"PewView.Html",  L"PewView HTML",  L"pewview-html.ico",  true },
-    { L".json",     L"PewView.Json",     L"PewView JSON",       L"pewview-json.ico", true },
-    { L".jsonc",    L"PewView.Json",     L"PewView JSON",       L"pewview-json.ico", true },
-    { L".yaml",     L"PewView.Yaml",     L"PewView YAML",       L"pewview-yaml.ico", true },
-    { L".yml",      L"PewView.Yaml",     L"PewView YAML",       L"pewview-yaml.ico", true },
-    { L".toml",     L"PewView.Toml",     L"PewView TOML",       L"pewview-toml.ico", true },
-    { L".md",       L"PewView.Markdown", L"PewView Markdown",   L"pewview-md.ico",   true },
-    { L".markdown", L"PewView.Markdown", L"PewView Markdown",   L"pewview-md.ico",   true },
-    { L".css",      L"PewView.Css",      L"PewView CSS",        L"pewview-css.ico",  true },
-    { L".js",       L"PewView.Js",       L"PewView JavaScript", L"pewview-js.ico",   true },
-    { L".mjs",      L"PewView.Js",       L"PewView JavaScript", L"pewview-js.ico",   true },
-    { L".cjs",      L"PewView.Js",       L"PewView JavaScript", L"pewview-js.ico",   true },
-    { L".sql",      L"PewView.Sql",      L"PewView SQL",        L"pewview-sql.ico",  true },
-    { L".png",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".jpg",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".jpeg", L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".jpe",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".jfif", L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".webp", L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".jxl",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".avif", L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".heic", L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".heif", L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".svg",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".svgz", L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".gif",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".bmp",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".dib",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".tif",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".tiff", L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".tga",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".psd",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".dds",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".exr",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".hdr",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".qoi",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".ppm",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".pgm",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".pbm",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".pnm",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".pcx",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".xbm",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".xpm",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".wbmp", L"PewView.Image", L"PewView Image", L"pewview-image.ico", true },
-    { L".ico",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", false },
-    { L".cur",  L"PewView.Image", L"PewView Image", L"pewview-image.ico", false }
-};
+static std::wstring ProgIdForCategory(const std::wstring& id) {
+    std::wstring s = id;
+    if (!s.empty()) s[0] = static_cast<wchar_t>(towupper(s[0]));
+    if (s.empty()) s = L"Custom";
+    return L"PewView." + s;
+}
+
+static std::wstring FriendlyNameForCategory(const PewCategory& cat) {
+    std::wstring name = cat.name.empty() ? cat.id : cat.name;
+    if (_wcsnicmp(name.c_str(), L"PewView", 7) == 0) return name;
+    return L"PewView " + name;
+}
+
+static std::wstring ResolveCategoryIconPath(const std::wstring& dir, const PewCategory& cat) {
+    if (IsPewIconPathValue(cat.icon) && FileExistsSetup(cat.icon)) {
+        return cat.icon;
+    }
+    std::wstring key = PewBuiltinIconKeyForCategory(cat);
+    std::wstring src = PewBuiltinIconFilePath(dir, key);
+    if (!FileExistsSetup(src)) src = PewBuiltinIconFilePath(dir, L"txt");
+    if (!FileExistsSetup(src)) return {};
+
+    uint32_t rgb = 0;
+    if (!ParseHexColor(cat.color, rgb)) ParseHexColor(L"#6366f1", rgb);
+    std::wstring iconsDir = dir + L"\\icons";
+    CreateDirectoryW(iconsDir.c_str(), nullptr);
+    std::wstring tinted = iconsDir + L"\\tinted-" + cat.id + L".ico";
+    if (PewIconTint::WriteTintedIco(src, tinted, rgb & 0xFFFFFFu)) {
+        return tinted;
+    }
+    return src;
+}
+
+static void RemoveTintedIcons(const std::wstring& dir) {
+    WIN32_FIND_DATAW data{};
+    std::wstring pattern = dir + L"\\icons\\tinted-*.ico";
+    HANDLE files = FindFirstFileW(pattern.c_str(), &data);
+    if (files == INVALID_HANDLE_VALUE) return;
+    do {
+        DeleteFileW((dir + L"\\icons\\" + data.cFileName).c_str());
+    } while (FindNextFileW(files, &data));
+    FindClose(files);
+}
+
+static bool IsCategoryExtRegistered(const std::wstring& ext) {
+    // Keep Explorer's native icon and association for .ico/.cur files.
+    return !(ext == L".ico" || ext == L".cur");
+}
 
 static std::wstring Directory() {
     wchar_t path[MAX_PATH]{};
@@ -195,9 +187,8 @@ static bool StartsWithInsensitive(const std::wstring& value, const wchar_t* pref
     return value.size() >= len && _wcsnicmp(value.c_str(), prefix, len) == 0;
 }
 
-static void BackupFileType(const SupportedFileType& type) {
-    if (!type.registerProgIdAndIcon) return;
-    auto extension = std::wstring(type.extension);
+
+static void BackupFileType(const std::wstring& extension) {
     auto backupKey = std::wstring(L"Software\\PewView\\Backup\\") + extension;
     if (KeyExists(HKEY_CURRENT_USER, backupKey)) {
         return; // Preserve original pre-PewView backup across upgrades
@@ -236,13 +227,11 @@ static void DeleteDefaultIfMatches(HKEY root, const std::wstring& keyPath, const
 }
 
 static bool RegisterFileType(
-    const SupportedFileType& type,
-    const std::wstring& dir,
+    const std::wstring& extension,
+    const std::wstring& progId,
+    const std::wstring& friendlyName,
+    const std::wstring& iconPath,
     const std::wstring& launcher) {
-    auto extension = std::wstring(type.extension);
-    auto progId = std::wstring(type.progId);
-    auto iconPath = dir + L"\\icons\\" + type.iconFileName + L",0";
-
     auto machineExtensionShellEx = std::wstring(L"Software\\Classes\\") + extension + L"\\ShellEx\\" + thumbnailId;
     auto machineAssocShellEx = std::wstring(L"Software\\Classes\\SystemFileAssociations\\") + extension + L"\\ShellEx\\" + thumbnailId;
     auto userExtensionShellEx = std::wstring(L"Software\\Classes\\") + extension + L"\\ShellEx\\" + thumbnailId;
@@ -262,14 +251,13 @@ static bool RegisterFileType(
         && SetValue(HKEY_CURRENT_USER, userAssocShellEx, nullptr, clsid);
 
     if (!ok) return false;
-    if (!type.registerProgIdAndIcon) return true;
 
-    BackupFileType(type);
+    BackupFileType(extension);
 
     RegDeleteTreeW(HKEY_CURRENT_USER, (progIdKey + L"\\shell\\PewViewOpenWith").c_str());
 
     return SetValue(HKEY_CURRENT_USER, userAssocDefaultIcon, nullptr, iconPath)
-        && SetValue(HKEY_CURRENT_USER, progIdKey, nullptr, type.friendlyName)
+        && SetValue(HKEY_CURRENT_USER, progIdKey, nullptr, friendlyName)
         && SetValue(HKEY_CURRENT_USER, progIdKey + L"\\DefaultIcon", nullptr, iconPath)
         && SetValue(HKEY_CURRENT_USER, progIdKey + L"\\shell\\open\\command", nullptr, L"\"" + launcher + L"\" \"%1\"")
         && SetValue(HKEY_CURRENT_USER, progIdKey + L"\\shellex\\ContextMenuHandlers\\PewView", nullptr, contextMenuClsid)
@@ -280,9 +268,7 @@ static bool RegisterFileType(
         && SetValue(HKEY_CURRENT_USER, std::wstring(L"Software\\Classes\\") + extension, nullptr, progId);
 }
 
-static void UnregisterFileType(const SupportedFileType& type) {
-    auto extension = std::wstring(type.extension);
-    auto progId = std::wstring(type.progId);
+static void UnregisterFileType(const std::wstring& extension, const std::wstring& progId) {
     auto backupKey = std::wstring(L"Software\\PewView\\Backup\\") + extension;
 
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, (std::wstring(L"Software\\Classes\\") + extension + L"\\ShellEx\\" + thumbnailId).c_str());
@@ -308,7 +294,7 @@ static void UnregisterFileType(const SupportedFileType& type) {
         && TryReadStringValue(HKEY_CURRENT_USER, backupKey, L"ClassDefault", prevClassDefault) && !prevClassDefault.empty()) {
         SetValue(HKEY_CURRENT_USER, classExtKey, nullptr, prevClassDefault);
     } else {
-        DeleteDefaultIfMatches(HKEY_CURRENT_USER, classExtKey, type.progId);
+        DeleteDefaultIfMatches(HKEY_CURRENT_USER, classExtKey, progId.c_str());
     }
 
     auto userChoiceKey = std::wstring(L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\") + extension + L"\\UserChoice";
@@ -347,14 +333,14 @@ static std::wstring QueryAssocExecutable(const wchar_t* assocTarget) {
     return {};
 }
 
-static std::wstring QueryPrePewViewDefaultForExtensions(std::initializer_list<const wchar_t*> exts) {
+static std::wstring QueryPrePewViewDefaultForExtensions(const std::vector<std::wstring>& exts) {
     // 1. Query current live Windows association first (skips PewView / OpenWith stubs)
-    for (const wchar_t* ext : exts) {
-        if (auto exe = QueryAssocExecutable(ext); !exe.empty()) return exe;
+    for (const auto& ext : exts) {
+        if (auto exe = QueryAssocExecutable(ext.c_str()); !exe.empty()) return exe;
     }
 
     // 2. If PewView already owns the extension (upgrade), check backed-up prior ProgId
-    for (const wchar_t* ext : exts) {
+    for (const auto& ext : exts) {
         std::wstring classDefault;
         std::wstring backupKey = std::wstring(L"Software\\PewView\\Backup\\") + ext;
         if (TryReadStringValue(HKEY_CURRENT_USER, backupKey, L"ClassDefault", classDefault)
@@ -364,7 +350,7 @@ static std::wstring QueryPrePewViewDefaultForExtensions(std::initializer_list<co
     }
 
     // 3. Scan OpenWithProgids (HKCU then HKLM) skipping PewView.* and UWP AppX handlers
-    for (const wchar_t* ext : exts) {
+    for (const auto& ext : exts) {
         std::wstring subKey = std::wstring(L"Software\\Classes\\") + ext + L"\\OpenWithProgids";
         for (HKEY root : { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE }) {
             HKEY key{};
@@ -386,34 +372,60 @@ static std::wstring QueryPrePewViewDefaultForExtensions(std::initializer_list<co
     return {};
 }
 
-static void CaptureWindowsDefaultsBeforeRegister() {
-    const wchar_t* defaultsKey = L"Software\\PewView\\DetectedDefaults";
-    struct CategoryProbe {
-        const wchar_t* valueName;
-        std::initializer_list<const wchar_t*> exts;
-    };
-    const CategoryProbe probes[] = {
-        { L"Pdf",    { L".pdf" } },
-        { L"Xml",    { L".xml" } },
-        { L"Html",   { L".html", L".htm" } },
-        { L"Code",   { L".sql", L".json", L".md", L".yaml", L".txt" } },
-        { L"Image",  { L".png", L".jpg", L".jpeg", L".bmp" } },
-        { L"Vector", { L".svg", L".svgz", L".html" } },
-        { L"Web",    { L".webp", L".gif", L".html" } },
-        { L"Modern", { L".jxl", L".avif", L".heic", L".png", L".jpg" } }
-    };
 
-    for (const auto& p : probes) {
-        std::wstring live = QueryPrePewViewDefaultForExtensions(p.exts);
+static std::vector<std::pair<std::wstring, std::wstring>> ReadRegisteredTypes() {
+    std::vector<std::pair<std::wstring, std::wstring>> out;
+    HKEY key{};
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\PewView\\RegisteredTypes", 0, KEY_READ, &key) != ERROR_SUCCESS) {
+        return out;
+    }
+    wchar_t name[256]{};
+    wchar_t val[512]{};
+    for (DWORD i = 0; ; ++i) {
+        DWORD nameLen = ARRAYSIZE(name), valLen = sizeof(val), type = 0;
+        if (RegEnumValueW(key, i, name, &nameLen, nullptr, &type, reinterpret_cast<BYTE*>(val), &valLen) != ERROR_SUCCESS) break;
+        if (type == REG_SZ || type == REG_EXPAND_SZ) out.emplace_back(name, val);
+    }
+    RegCloseKey(key);
+    return out;
+}
+
+static void CleanupStaleProgIds(const std::vector<std::wstring>& activeProgIds) {
+    HKEY classes{};
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Classes", 0, KEY_READ, &classes) != ERROR_SUCCESS) return;
+    std::vector<std::wstring> toDelete;
+    wchar_t name[256]{};
+    for (DWORD i = 0; ; ++i) {
+        DWORD len = ARRAYSIZE(name);
+        if (RegEnumKeyExW(classes, i, name, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+        if (_wcsnicmp(name, L"PewView.", 8) != 0) continue;
+        bool active = false;
+        for (const auto& p : activeProgIds) {
+            if (_wcsicmp(p.c_str(), name) == 0) { active = true; break; }
+        }
+        if (!active) toDelete.emplace_back(name);
+    }
+    RegCloseKey(classes);
+    for (const auto& n : toDelete) {
+        RegDeleteTreeW(HKEY_CURRENT_USER, (L"Software\\Classes\\" + n).c_str());
+    }
+}
+
+static void CaptureWindowsDefaultsBeforeRegister(const PewSettings& settings) {
+    const wchar_t* defaultsKey = L"Software\\PewView\\DetectedDefaults";
+    for (const auto& cat : settings.categories) {
+        if (cat.extensions.empty()) continue;
+        std::wstring keyName = DetectedDefaultsKeyForCategory(cat.id);
+        std::wstring live = QueryPrePewViewDefaultForExtensions(cat.extensions);
         if (!live.empty()) {
-            SetValue(HKEY_CURRENT_USER, defaultsKey, p.valueName, live);
+            SetValue(HKEY_CURRENT_USER, defaultsKey, keyName.c_str(), live);
         } else {
-            // Preserve valid previously detected default across upgrades; clear if invalid/self-referential
+            // Preserve a valid previously detected default across upgrades; clear invalid ones.
             std::wstring existing;
-            if (TryReadStringValue(HKEY_CURRENT_USER, defaultsKey, p.valueName, existing) && !IsUsableDefaultViewer(existing)) {
+            if (TryReadStringValue(HKEY_CURRENT_USER, defaultsKey, keyName.c_str(), existing) && !IsUsableDefaultViewer(existing)) {
                 HKEY k{};
                 if (RegOpenKeyExW(HKEY_CURRENT_USER, defaultsKey, 0, KEY_SET_VALUE, &k) == ERROR_SUCCESS) {
-                    RegDeleteValueW(k, p.valueName);
+                    RegDeleteValueW(k, keyName.c_str());
                     RegCloseKey(k);
                 }
             }
@@ -422,11 +434,13 @@ static void CaptureWindowsDefaultsBeforeRegister() {
 }
 
 static bool RegisterProvider() {
+    auto settings = LoadPewSettings();
     // Snapshot user's existing Windows defaults BEFORE PewView registers its ProgIds
-    CaptureWindowsDefaultsBeforeRegister();
+    CaptureWindowsDefaultsBeforeRegister(settings);
     auto dir = Directory();
     auto dll = dir + L"\\PewView.NativeShell.dll";
     auto launcher = dir + L"\\PewView.Launcher.exe";
+    RemoveTintedIcons(dir);
     auto launcherApplicationKey = std::wstring(L"Software\\Classes\\Applications\\PewView.Launcher.exe");
     auto clsidKey = std::wstring(L"Software\\Classes\\CLSID\\") + clsid;
     auto inprocKey = clsidKey + L"\\InprocServer32";
@@ -435,7 +449,6 @@ static bool RegisterProvider() {
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, (std::wstring(L"Software\\Classes\\CLSID\\") + oldClsid).c_str());
     RegDeleteTreeW(HKEY_CURRENT_USER, (std::wstring(L"Software\\Classes\\CLSID\\") + oldClsid).c_str());
     RegDeleteTreeW(HKEY_CURRENT_USER, clsidKey.c_str());
-    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\PewView.Code");
 
     bool ok = SetValue(HKEY_LOCAL_MACHINE, clsidKey, nullptr, L"PewView Thumbnail Provider")
         && SetValue(HKEY_LOCAL_MACHINE, inprocKey, nullptr, dll)
@@ -456,15 +469,58 @@ static bool RegisterProvider() {
             dir + L"\\icons\\pewview-pdf.ico,0")
         && SetValue(HKEY_CURRENT_USER, capabilitiesKey, L"ApplicationName", L"PewView")
         && SetValue(HKEY_CURRENT_USER, capabilitiesKey, L"ApplicationDescription",
-            L"PDF, XML, HTML, and image thumbnails with custom file icons and viewer forwarding")
+            L"Custom file categories with thumbnails, InfoTips, icons and viewer routing")
         && SetValue(HKEY_CURRENT_USER, L"Software\\RegisteredApplications", L"PewView", capabilitiesKey);
 
     if (!ok) return false;
 
-    for (const auto& type : kSupportedTypes) {
-        if (!RegisterFileType(type, dir, launcher)) {
+    struct RegEntry {
+        std::wstring ext;
+        std::wstring progId;
+        std::wstring friendly;
+        std::wstring iconPath;
+    };
+    std::vector<RegEntry> entries;
+    std::vector<std::wstring> activeProgIds;
+
+    for (const auto& cat : settings.categories) {
+        if (cat.extensions.empty()) continue;
+        std::wstring baseProgId = ProgIdForCategory(cat.id);
+        std::wstring progId = baseProgId;
+        int suffix = 2;
+        while (std::find(activeProgIds.begin(), activeProgIds.end(), progId) != activeProgIds.end()) {
+            progId = baseProgId + std::to_wstring(suffix++);
+        }
+        activeProgIds.push_back(progId);
+        std::wstring iconFile = ResolveCategoryIconPath(dir, cat);
+        std::wstring iconFull = iconFile.empty() ? std::wstring{} : (iconFile + L",0");
+        std::wstring friendly = FriendlyNameForCategory(cat);
+        for (const auto& ext : cat.extensions) {
+            if (!IsCategoryExtRegistered(ext)) continue;
+            entries.push_back({ ext, progId, friendly, iconFull });
+        }
+    }
+
+    // Remove extensions that were removed or moved to another category first
+    auto oldEntries = ReadRegisteredTypes();
+    for (const auto& old : oldEntries) {
+        bool keep = false;
+        for (const auto& e : entries) {
+            if (e.ext == old.first && e.progId == old.second) { keep = true; break; }
+        }
+        if (!keep) UnregisterFileType(old.first, old.second);
+    }
+
+    for (const auto& e : entries) {
+        if (!RegisterFileType(e.ext, e.progId, e.friendly, e.iconPath, launcher)) {
             return false;
         }
+    }
+
+    CleanupStaleProgIds(activeProgIds);
+    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\PewView\\RegisteredTypes");
+    for (const auto& e : entries) {
+        SetValue(HKEY_CURRENT_USER, L"Software\\PewView\\RegisteredTypes", e.ext.c_str(), e.progId);
     }
 
     CreateStartMenuShortcut(dir);
@@ -478,7 +534,6 @@ static void UnregisterProvider() {
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, (std::wstring(L"Software\\Classes\\CLSID\\") + explorerCmdClsid).c_str());
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, (std::wstring(L"Software\\Classes\\CLSID\\") + infoTipClsid).c_str());
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, (std::wstring(L"Software\\Classes\\CLSID\\") + oldClsid).c_str());
-    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\PewView.Code");
     HKEY approved{};
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Approved", 0, KEY_SET_VALUE, &approved) == ERROR_SUCCESS) {
         RegDeleteValueW(approved, contextMenuClsid);
@@ -494,10 +549,11 @@ static void UnregisterProvider() {
         RegCloseKey(registeredApplications);
     }
 
-    for (const auto& type : kSupportedTypes) {
-        UnregisterFileType(type);
+    auto oldEntries = ReadRegisteredTypes();
+    for (const auto& e : oldEntries) {
+        UnregisterFileType(e.first, e.second);
     }
-
+    CleanupStaleProgIds({});
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\PewView");
     RemoveStartMenuShortcut();
 }

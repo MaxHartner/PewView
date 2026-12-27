@@ -156,7 +156,8 @@ inline bool OpenPdfStream(const std::wstring& path, PdfFileStream& stream, FPDF_
 
 } // namespace detail
 
-inline HBITMAP RenderPdfThumbnailNative(HMODULE selfModule, const std::wstring& filePath, int requestedSize, PdfBadgeStyle badgeStyle = PdfBadgeStyle::TopRightPill) {
+inline HBITMAP RenderPdfThumbnailNative(HMODULE selfModule, const std::wstring& filePath, int requestedSize, PdfBadgeStyle badgeStyle = PdfBadgeStyle::TopRightPill,
+    Gdiplus::Color accentColor = Gdiplus::Color(255, 220, 38, 38), const std::wstring& badgeText = L"PDF") {
     if (!EnsureGdiplusInitialized()) return nullptr;
     auto& api = detail::PdfiumApi::Instance();
     if (!api.EnsureLoaded(selfModule)) return nullptr;
@@ -266,17 +267,22 @@ inline HBITMAP RenderPdfThumbnailNative(HMODULE selfModule, const std::wstring& 
             g.Restore(state);
         }
 
-        // Distinct crimson border around the PDF card
+        // Distinct accent border around the PDF card
         {
-            Gdiplus::Pen borderPen(Gdiplus::Color(255, 185, 28, 28), borderW);
+            Gdiplus::Color borderColor(255,
+                static_cast<BYTE>((accentColor.GetR() * 84) / 100),
+                static_cast<BYTE>((accentColor.GetG() * 84) / 100),
+                static_cast<BYTE>((accentColor.GetB() * 84) / 100));
+            Gdiplus::Pen borderPen(borderColor, borderW);
             borderPen.SetAlignment(Gdiplus::PenAlignmentInset);
             g.DrawPath(&borderPen, &cardPath);
         }
 
         // Readable PDF pill anchored cleanly in the chosen corner (unless BorderOnly)
         if (badgeStyle != PdfBadgeStyle::BorderOnly) {
+            size_t badgeLen = badgeText.empty() ? 3 : badgeText.size();
             float pillH = (std::max)(9.0f, (std::min)(cardW, cardH) * 0.145f);
-            float pillW = (std::max)(pillH * 2.15f, (std::min)(cardW, cardH) * 0.30f);
+            float pillW = (std::max)(pillH * (1.2f + 0.34f * static_cast<float>(badgeLen)), (std::min)(cardW, cardH) * 0.30f);
             float inset = borderW + (std::max)(2.5f, size * 0.025f);
             float pillX = cardW - pillW - inset;
             float pillY = (badgeStyle == PdfBadgeStyle::BottomRightPill) ? (cardH - pillH - inset) : inset;
@@ -289,7 +295,7 @@ inline HBITMAP RenderPdfThumbnailNative(HMODULE selfModule, const std::wstring& 
                 FillRoundedRect(g, haloBrush, pillX - haloPad, pillY - haloPad, pillW + haloPad * 2.0f, pillH + haloPad * 2.0f, pillRadius + haloPad);
             }
             {
-                Gdiplus::SolidBrush pillBrush(Gdiplus::Color(255, 220, 38, 38));
+                Gdiplus::SolidBrush pillBrush(accentColor);
                 FillRoundedRect(g, pillBrush, pillX, pillY, pillW, pillH, pillRadius);
             }
 
@@ -302,7 +308,8 @@ inline HBITMAP RenderPdfThumbnailNative(HMODULE selfModule, const std::wstring& 
                 centerFmt.SetAlignment(Gdiplus::StringAlignmentCenter);
                 centerFmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
                 centerFmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
-                g.DrawString(L"PDF", 3, &badgeFont, Gdiplus::RectF(pillX, pillY + 0.5f, pillW, pillH), &centerFmt, &whiteBrush);
+                std::wstring pillText = badgeText.empty() ? L"PDF" : badgeText;
+                g.DrawString(pillText.c_str(), static_cast<INT>(pillText.size()), &badgeFont, Gdiplus::RectF(pillX, pillY + 0.5f, pillW, pillH), &centerFmt, &whiteBrush);
             }
         }
     }

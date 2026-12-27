@@ -7,10 +7,25 @@ export struct AppEntry {
 }
 
 export struct AssignedApp {
+    cat-id: string,
     name: string,
     path: string,
     icon: image,
     is_default: bool,
+}
+
+export struct CategoryCardData {
+    id: string,
+    name: string,
+    extensions: string,
+    summary: string,
+    preview-label: string,
+    color: color,
+    badge: string,
+    icon: image,
+    has-icon: bool,
+    app-count: int,
+    apps: [AssignedApp],
 }
 
 export struct OverrideItem {
@@ -29,12 +44,11 @@ component SectionCard inherits Rectangle {
 }
 
 component CategoryCard inherits SectionCard {
-    in property <string> title: "";
-    in property <string> summary: "";
-    in property <string> category-key: "";
-    in property <[AssignedApp]> apps: [];
+    in property <CategoryCardData> data;
     in property <bool> show-paths: false;
     callback add-clicked(string);
+    callback edit-clicked(string);
+    callback delete-clicked(string);
     callback make-default-clicked(string, int);
     callback remove-clicked(string, int);
 
@@ -48,27 +62,63 @@ component CategoryCard inherits SectionCard {
         HorizontalBox {
             padding: 0px;
             spacing: 10px;
+            Rectangle {
+                width: 36px; height: 36px;
+                border-radius: 8px;
+                background: root.data.has-icon ? (root.dark-mode ? #0f172a : #f1f5f9) : root.data.color;
+                if root.data.has-icon : Image {
+                    source: root.data.icon;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 28px; height: 28px;
+                    image-fit: contain;
+                }
+                if !root.data.has-icon : Text {
+                    text: root.data.badge;
+                    color: #ffffff;
+                    font-size: 11px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    x: 0; y: 0;
+                    width: parent.width; height: parent.height;
+                }
+            }
             VerticalBox {
                 padding: 0px;
-                spacing: 2px;
+                spacing: 1px;
                 horizontal-stretch: 1;
-                Text { text: root.title; font-weight: 600; font-size: 13.5px; color: root.ink; }
-                Text { text: root.summary; font-size: 11.5px; color: root.muted; wrap: word-wrap; }
+                Text { text: root.data.name; font-weight: 600; font-size: 13.5px; color: root.ink; }
+                Text { text: root.data.extensions; font-size: 11px; color: root.muted; wrap: word-wrap; }
+                Text { text: root.data.summary; font-size: 11.5px; color: root.muted; wrap: word-wrap; }
             }
-            Button {
-                text: "+ Add app";
-                clicked => { root.add-clicked(root.category-key); }
+            Rectangle {
+                border-radius: 6px;
+                background: root.dark-mode ? #0f172a : #f1f5f9;
+                HorizontalBox {
+                    padding-left: 8px; padding-right: 8px; padding-top: 3px; padding-bottom: 3px;
+                    Text { text: root.data.preview-label; font-size: 10.5px; font-weight: 600; color: root.muted; vertical-alignment: center; }
+                }
             }
         }
 
-        if root.apps.length == 0 : Rectangle {
-            height: 32px;
+        HorizontalBox {
+            padding: 0px;
+            spacing: 6px;
+            Button { text: "+ Add app"; clicked => { root.add-clicked(root.data.id); } }
+            Rectangle { horizontal-stretch: 1; }
+            Button { text: "Edit"; clicked => { root.edit-clicked(root.data.id); } }
+            Button { text: "Delete"; clicked => { root.delete-clicked(root.data.id); } }
+        }
+
+        if root.data.app-count == 0 : Rectangle {
+            height: 30px;
             border-radius: 6px;
             background: root.dark-mode ? #0f172a : #f8fafc;
             HorizontalBox {
                 padding-left: 10px; padding-right: 10px; padding-top: 0px; padding-bottom: 0px;
                 Text {
-                    text: "No apps assigned yet — click + Add app to choose a program.";
+                    text: "No app yet — click + Add app.";
                     font-size: 11.5px;
                     color: root.muted;
                     vertical-alignment: center;
@@ -76,61 +126,61 @@ component CategoryCard inherits SectionCard {
             }
         }
 
-        for app[idx] in root.apps : Rectangle {
-            border-radius: 8px;
-            background: root.dark-mode ? #0f172a : #f8fafc;
-            border-width: app.is_default ? 1px : 0px;
-            border-color: root.dark-mode ? #38bdf8 : #93c5fd;
+        for app[idx] in root.data.apps : Rectangle {
+                border-radius: 8px;
+                background: root.dark-mode ? #0f172a : #f8fafc;
+                border-width: app.is_default ? 1px : 0px;
+                border-color: root.dark-mode ? #38bdf8 : #93c5fd;
 
-            HorizontalBox {
-                padding: 8px;
-                spacing: 10px;
-                Rectangle {
-                    width: 28px; height: 28px;
-                    border-radius: 6px;
-                    background: root.dark-mode ? #1e293b : #e2e8f0;
-                    Image { source: app.icon; width: 20px; height: 20px; image-fit: contain; }
-                }
-                VerticalBox {
-                    padding: 0px; spacing: 1px; horizontal-stretch: 1;
-                    Text { text: app.name; font-size: 12.5px; font-weight: 600; color: root.ink; vertical-alignment: center; }
-                    if root.show-paths : Text { text: app.path; font-size: 11px; color: root.muted; }
-                }
-                if app.is_default : Rectangle {
-                    border-radius: 6px;
-                    background: root.dark-mode ? #064e3b : #dcfce7;
-                    border-width: 1px;
-                    border-color: root.dark-mode ? #10b981 : #86efac;
-                    HorizontalBox {
-                        padding-left: 8px; padding-right: 8px; padding-top: 3px; padding-bottom: 3px;
-                        Text {
-                            text: "Default (Double-click)";
-                            font-size: 11px;
-                            font-weight: 600;
-                            color: root.dark-mode ? #6ee7b7 : #166534;
-                            vertical-alignment: center;
+                HorizontalBox {
+                    padding: 8px;
+                    spacing: 10px;
+                    Rectangle {
+                        width: 28px; height: 28px;
+                        border-radius: 6px;
+                        background: root.dark-mode ? #1e293b : #e2e8f0;
+                        Image { source: app.icon; x: 4px; y: 4px; width: 20px; height: 20px; image-fit: contain; }
+                    }
+                    VerticalBox {
+                        padding: 0px; spacing: 1px; horizontal-stretch: 1;
+                        Text { text: app.name; font-size: 12.5px; font-weight: 600; color: root.ink; vertical-alignment: center; }
+                        if root.show-paths : Text { text: app.path; font-size: 11px; color: root.muted; }
+                    }
+                    if app.is_default : Rectangle {
+                        border-radius: 6px;
+                        background: root.dark-mode ? #064e3b : #dcfce7;
+                        border-width: 1px;
+                        border-color: root.dark-mode ? #10b981 : #86efac;
+                        HorizontalBox {
+                            padding-left: 8px; padding-right: 8px; padding-top: 3px; padding-bottom: 3px;
+                            Text {
+                                text: "Default";
+                                font-size: 11px;
+                                font-weight: 600;
+                                color: root.dark-mode ? #6ee7b7 : #166534;
+                                vertical-alignment: center;
+                            }
                         }
                     }
+                    if !app.is_default : Button {
+                        text: "Make default";
+                        clicked => { root.make-default-clicked(root.data.id, idx); }
+                    }
+                    Button {
+                        text: "Remove";
+                        clicked => { root.remove-clicked(root.data.id, idx); }
+                    }
                 }
-                if !app.is_default : Button {
-                    text: "Make default";
-                    clicked => { root.make-default-clicked(root.category-key, idx); }
-                }
-                Button {
-                    text: "Remove";
-                    clicked => { root.remove-clicked(root.category-key, idx); }
-                }
-            }
         }
     }
 }
 
 export component SettingsWindow inherits Window {
     title: "PewView Settings";
-    preferred-width: 780px;
-    preferred-height: 620px;
-    min-width: 640px;
-    min-height: 480px;
+    preferred-width: 800px;
+    preferred-height: 640px;
+    min-width: 660px;
+    min-height: 500px;
     background: root.dark-mode ? #0f172a : #f7f8fc;
 
     in-out property <bool> dark-mode: false;
@@ -149,32 +199,27 @@ export component SettingsWindow inherits Window {
     in-out property <string> picker-filter: "";
     in-out property <[AppEntry]> filtered-apps: [];
 
-    // Per-category assigned app lists (index 0 = Default double-click; 1+ = right-click hover submenu)
-    in-out property <[AssignedApp]> pdf-apps: [];
-    in-out property <string> pdf-summary: "Not set";
-    in-out property <[AssignedApp]> code-apps: [];
-    in-out property <string> code-summary: "Not set";
-    in-out property <[AssignedApp]> xml-apps: [];
-    in-out property <string> xml-summary: "Not set";
-    in-out property <[AssignedApp]> html-apps: [];
-    in-out property <string> html-summary: "Not set";
-    in-out property <[AssignedApp]> raster-apps: [];
-    in-out property <string> raster-summary: "Not set";
-    in-out property <[AssignedApp]> vector-apps: [];
-    in-out property <string> vector-summary: "Not set";
-    in-out property <[AssignedApp]> web-apps: [];
-    in-out property <string> web-summary: "Not set";
-    in-out property <[AssignedApp]> modern-apps: [];
-    in-out property <string> modern-summary: "Not set";
+    // Dynamic category cards (each card carries its own app rows)
+    in-out property <[CategoryCardData]> categories: [];
+
+    // Category editor modal state
+    in-out property <bool> edit-open: false;
+    in-out property <string> edit-title: "Edit category";
+    in-out property <string> edit-name: "";
+    in-out property <string> edit-extensions: "";
+    in-out property <int> edit-preview-index: 0;
+    in-out property <int> edit-color-index: 0;
+    in-out property <int> edit-icon-index: 0;
+    in-out property <color> edit-color: #6366f1;
+    in-out property <image> edit-icon-image;
+    in-out property <bool> edit-has-icon: false;
+    in-out property <[string]> preview-options: [];
+    in-out property <[string]> color-options: [];
+    in-out property <[string]> icon-options: [];
 
     // Preview options
     in-out property <int> pdf-badge-index: 0;
     in-out property <int> html-mode-index: 0;
-    in-out property <bool> enable-pdf: true;
-    in-out property <bool> enable-xml: true;
-    in-out property <bool> enable-html: true;
-    in-out property <bool> enable-code: true;
-    in-out property <bool> enable-image: true;
 
     // Per-extension overrides
     in-out property <string> override-ext: ".jxl";
@@ -187,7 +232,7 @@ export component SettingsWindow inherits Window {
     in-out property <bool> update-checking: false;
     in-out property <string> update-banner: "";
     in-out property <bool> show-update-link: false;
-    in-out property <string> status-text: "PewView v2.0.0 — 100% Native C++17";
+    in-out property <string> status-text: "PewView v2.1.0 — 100% Native C++17";
 
     callback open-app-picker(string);
     callback filter-picker(string);
@@ -195,6 +240,13 @@ export component SettingsWindow inherits Window {
     callback browse-picker-exe();
     callback make-default-app(string, int);
     callback remove-assigned-app(string, int);
+    callback new-category();
+    callback edit-category(string);
+    callback delete-category(string);
+    callback save-category();
+    callback cancel-category();
+    callback edit-color-changed(string);
+    callback edit-icon-changed(string);
     callback add-override-via-picker();
     callback remove-override(int);
     callback clear-overrides();
@@ -203,6 +255,8 @@ export component SettingsWindow inherits Window {
     callback set-default-apps();
     callback reset-defaults();
     callback save-settings();
+    callback export-settings();
+    callback import-settings();
     callback refresh-thumbnails();
     callback check-updates();
     callback open-update-url();
@@ -225,13 +279,13 @@ export component SettingsWindow inherits Window {
                 Text { text: "Explorer thumbnails, InfoTips, file icons & multi-app menu"; font-size: 12px; color: root.muted; }
             }
             Rectangle { horizontal-stretch: 1; }
-            Button { text: "Apps & Menu"; primary: root.active-tab == 0; clicked => { root.active-tab = 0; root.picker-open = false; } }
-            Button { text: "Previews"; primary: root.active-tab == 1; clicked => { root.active-tab = 1; root.picker-open = false; } }
-            Button { text: "Overrides"; primary: root.active-tab == 2; clicked => { root.active-tab = 2; root.picker-open = false; } }
-            Button { text: "Test & Tools"; primary: root.active-tab == 3; clicked => { root.active-tab = 3; root.picker-open = false; } }
+            Button { text: "Categories"; primary: root.active-tab == 0; clicked => { root.active-tab = 0; root.picker-open = false; root.edit-open = false; } }
+            Button { text: "Previews"; primary: root.active-tab == 1; clicked => { root.active-tab = 1; root.picker-open = false; root.edit-open = false; } }
+            Button { text: "Overrides"; primary: root.active-tab == 2; clicked => { root.active-tab = 2; root.picker-open = false; root.edit-open = false; } }
+            Button { text: "Tools"; primary: root.active-tab == 3; clicked => { root.active-tab = 3; root.picker-open = false; root.edit-open = false; } }
         }
 
-        // Visual App Picker Modal (shared across Apps & Overrides)
+        // Visual App Picker Modal
         if root.picker-open : SectionCard {
             dark-mode: root.dark-mode;
             vertical-stretch: 1;
@@ -245,7 +299,7 @@ export component SettingsWindow inherits Window {
                 }
                 LineEdit {
                     text <=> root.picker-filter;
-                    placeholder-text: "Search installed apps (e.g. Firefox, Code, Paint.NET, SumatraPDF)...";
+                    placeholder-text: "Search apps...";
                     edited(txt) => { root.filter-picker(txt); }
                 }
                 ListView {
@@ -269,13 +323,76 @@ export component SettingsWindow inherits Window {
             }
         }
 
-        // TAB 0: APPS & MULTI-APP CONTEXT MENU
-        if !root.picker-open && root.active-tab == 0 : VerticalBox {
+        // Category Editor Modal
+        if root.edit-open : SectionCard {
+            dark-mode: root.dark-mode;
+            vertical-stretch: 1;
+            VerticalBox {
+                padding: 16px; spacing: 12px;
+                Text { text: root.edit-title; font-size: 16px; font-weight: 600; color: root.ink; }
+                HorizontalBox {
+                    padding: 0px; spacing: 10px;
+                    Text { text: "Name"; width: 90px; font-size: 12.5px; color: root.muted; vertical-alignment: center; }
+                    LineEdit { text <=> root.edit-name; horizontal-stretch: 1; placeholder-text: "My files"; }
+                }
+                HorizontalBox {
+                    padding: 0px; spacing: 10px;
+                    Text { text: "File types"; width: 90px; font-size: 12.5px; color: root.muted; vertical-alignment: center; }
+                    LineEdit { text <=> root.edit-extensions; horizontal-stretch: 1; placeholder-text: ".foo, .bar"; }
+                }
+                HorizontalBox {
+                    padding: 0px; spacing: 10px;
+                    Text { text: "Preview"; width: 90px; font-size: 12.5px; color: root.muted; vertical-alignment: center; }
+                    ComboBox { model: root.preview-options; current-index <=> root.edit-preview-index; horizontal-stretch: 1; }
+                }
+                HorizontalBox {
+                    padding: 0px; spacing: 10px;
+                    Text { text: "Style color"; width: 90px; font-size: 12.5px; color: root.muted; vertical-alignment: center; }
+                    Rectangle { width: 24px; height: 24px; border-radius: 6px; background: root.edit-color; border-width: 1px; border-color: root.dark-mode ? #475569 : #cbd5e1; }
+                    ComboBox { model: root.color-options; current-index <=> root.edit-color-index; selected(i) => { root.edit-color-changed(i); } horizontal-stretch: 1; }
+                }
+                HorizontalBox {
+                    padding-left: 100px;
+                    Text {
+                        text: "Tints the card badge and the accent color of the category icon.";
+                        font-size: 11.5px; color: root.muted; wrap: word-wrap;
+                    }
+                }
+                HorizontalBox {
+                    padding: 0px; spacing: 10px;
+                    Text { text: "Icon"; width: 90px; font-size: 12.5px; color: root.muted; vertical-alignment: center; }
+                    Rectangle {
+                        width: 28px; height: 28px; border-radius: 6px;
+                        background: root.dark-mode ? #0f172a : #f1f5f9;
+                        border-width: 1px; border-color: root.dark-mode ? #334155 : #e2e8f0;
+                        if root.edit-has-icon : Image {
+                            source: root.edit-icon-image;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            width: 22px; height: 22px;
+                            image-fit: contain;
+                        }
+                    }
+                    ComboBox { model: root.icon-options; current-index <=> root.edit-icon-index; selected(i) => { root.edit-icon-changed(i); } horizontal-stretch: 1; }
+                }
+                VerticalBox { vertical-stretch: 1; }
+                HorizontalBox {
+                    padding: 0px; spacing: 8px;
+                    Rectangle { horizontal-stretch: 1; }
+                    Button { text: "Cancel"; clicked => { root.cancel-category(); } }
+                    Button { text: "Save category"; primary: true; clicked => { root.save-category(); } }
+                }
+            }
+        }
+
+        // TAB 0: CATEGORIES
+        if !root.picker-open && !root.edit-open && root.active-tab == 0 : VerticalBox {
             vertical-stretch: 1; padding: 0px; spacing: 8px;
             HorizontalBox {
                 padding: 0px; spacing: 8px;
+                Button { text: "+ New category"; primary: true; clicked => { root.new-category(); } }
                 Text {
-                    text: "Assign one or more apps per type. The Default opens on double-click; extra apps show on hover under 'Open with PewView >' (Win11: Show more options).";
+                    text: "First app opens on double-click. Extra apps appear under 'Open with PewView'.";
                     color: root.muted; font-size: 11.5px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1;
                 }
                 CheckBox { text: "Show paths"; checked <=> root.show-paths; }
@@ -284,20 +401,22 @@ export component SettingsWindow inherits Window {
                 vertical-stretch: 1;
                 VerticalBox {
                     padding: 2px; spacing: 10px;
-                    CategoryCard { dark-mode: root.dark-mode; show-paths: root.show-paths; title: "PDF documents (.pdf)"; summary: root.pdf-summary; category-key: "pdf"; apps: root.pdf-apps; add-clicked(k) => { root.open-app-picker(k); } make-default-clicked(k, i) => { root.make-default-app(k, i); } remove-clicked(k, i) => { root.remove-assigned-app(k, i); } }
-                    CategoryCard { dark-mode: root.dark-mode; show-paths: root.show-paths; title: "Code & SQL (.sql, .json, .md, .yaml, .toml, .css, .js)"; summary: root.code-summary; category-key: "code"; apps: root.code-apps; add-clicked(k) => { root.open-app-picker(k); } make-default-clicked(k, i) => { root.make-default-app(k, i); } remove-clicked(k, i) => { root.remove-assigned-app(k, i); } }
-                    CategoryCard { dark-mode: root.dark-mode; show-paths: root.show-paths; title: "XML files (.xml)"; summary: root.xml-summary; category-key: "xml"; apps: root.xml-apps; add-clicked(k) => { root.open-app-picker(k); } make-default-clicked(k, i) => { root.make-default-app(k, i); } remove-clicked(k, i) => { root.remove-assigned-app(k, i); } }
-                    CategoryCard { dark-mode: root.dark-mode; show-paths: root.show-paths; title: "HTML pages (.html, .htm)"; summary: root.html-summary; category-key: "html"; apps: root.html-apps; add-clicked(k) => { root.open-app-picker(k); } make-default-clicked(k, i) => { root.make-default-app(k, i); } remove-clicked(k, i) => { root.remove-assigned-app(k, i); } }
-                    CategoryCard { dark-mode: root.dark-mode; show-paths: root.show-paths; title: "Raster / pixel images (.png, .jpg, .bmp, .tif, .tga, .psd, .qoi)"; summary: root.raster-summary; category-key: "raster"; apps: root.raster-apps; add-clicked(k) => { root.open-app-picker(k); } make-default-clicked(k, i) => { root.make-default-app(k, i); } remove-clicked(k, i) => { root.remove-assigned-app(k, i); } }
-                    CategoryCard { dark-mode: root.dark-mode; show-paths: root.show-paths; title: "Vector graphics (.svg, .svgz)"; summary: root.vector-summary; category-key: "vector"; apps: root.vector-apps; add-clicked(k) => { root.open-app-picker(k); } make-default-clicked(k, i) => { root.make-default-app(k, i); } remove-clicked(k, i) => { root.remove-assigned-app(k, i); } }
-                    CategoryCard { dark-mode: root.dark-mode; show-paths: root.show-paths; title: "Web & animated images (.webp, .gif)"; summary: root.web-summary; category-key: "web"; apps: root.web-apps; add-clicked(k) => { root.open-app-picker(k); } make-default-clicked(k, i) => { root.make-default-app(k, i); } remove-clicked(k, i) => { root.remove-assigned-app(k, i); } }
-                    CategoryCard { dark-mode: root.dark-mode; show-paths: root.show-paths; title: "Modern & HDR images (.jxl, .avif, .heic, .exr, .hdr, .dds)"; summary: root.modern-summary; category-key: "modern"; apps: root.modern-apps; add-clicked(k) => { root.open-app-picker(k); } make-default-clicked(k, i) => { root.make-default-app(k, i); } remove-clicked(k, i) => { root.remove-assigned-app(k, i); } }
+                    for cat in root.categories : CategoryCard {
+                        dark-mode: root.dark-mode;
+                        show-paths: root.show-paths;
+                        data: cat;
+                        add-clicked(id) => { root.open-app-picker(id); }
+                        edit-clicked(id) => { root.edit-category(id); }
+                        delete-clicked(id) => { root.delete-category(id); }
+                        make-default-clicked(id, i) => { root.make-default-app(id, i); }
+                        remove-clicked(id, i) => { root.remove-assigned-app(id, i); }
+                    }
                 }
             }
         }
 
         // TAB 1: PREVIEWS
-        if !root.picker-open && root.active-tab == 1 : VerticalBox {
+        if !root.picker-open && !root.edit-open && root.active-tab == 1 : VerticalBox {
             vertical-stretch: 1; padding: 2px; spacing: 12px;
             SectionCard {
                 dark-mode: root.dark-mode;
@@ -309,7 +428,7 @@ export component SettingsWindow inherits Window {
                         Text { text: "PDF badge:"; width: 100px; vertical-alignment: center; color: root.muted; }
                         ComboBox {
                             horizontal-stretch: 1;
-                            model: ["Top-right PDF pill + crimson border (recommended)", "Bottom-right PDF pill + crimson border", "Crimson border only"];
+                            model: ["Top-right pill", "Bottom-right pill", "Border only"];
                             current-index <=> root.pdf-badge-index;
                         }
                     }
@@ -318,25 +437,13 @@ export component SettingsWindow inherits Window {
                         Text { text: "HTML preview:"; width: 100px; vertical-alignment: center; color: root.muted; }
                         ComboBox {
                             horizontal-stretch: 1;
-                            model: ["Code summary card (fast, ~1.5 ms)", "Rendered page (WebView2 COM snapshot)"];
+                            model: ["Code summary card", "Rendered page"];
                             current-index <=> root.html-mode-index;
                         }
                     }
-                }
-            }
-            SectionCard {
-                dark-mode: root.dark-mode;
-                VerticalBox {
-                    padding: 14px; spacing: 10px;
-                    Text { text: "Enabled thumbnail categories"; font-weight: 600; font-size: 14px; color: root.ink; }
-                    Text { text: "Uncheck a category to show PewView's custom file-type icon instead of generating a live thumbnail."; font-size: 12px; color: root.muted; wrap: word-wrap; }
-                    HorizontalBox {
-                        padding: 0px; spacing: 16px;
-                        CheckBox { text: "PDF"; checked <=> root.enable-pdf; }
-                        CheckBox { text: "XML"; checked <=> root.enable-xml; }
-                        CheckBox { text: "HTML"; checked <=> root.enable-html; }
-                        CheckBox { text: "Code & SQL"; checked <=> root.enable-code; }
-                        CheckBox { text: "Images"; checked <=> root.enable-image; }
+                    Text {
+                        text: "Preview style, color and icon are set per category in the Categories tab.";
+                        font-size: 12px; color: root.muted; wrap: word-wrap;
                     }
                 }
             }
@@ -344,15 +451,15 @@ export component SettingsWindow inherits Window {
         }
 
         // TAB 2: PER-EXTENSION OVERRIDES
-        if !root.picker-open && root.active-tab == 2 : VerticalBox {
+        if !root.picker-open && !root.edit-open && root.active-tab == 2 : VerticalBox {
             vertical-stretch: 1; padding: 2px; spacing: 12px;
             SectionCard {
                 dark-mode: root.dark-mode;
                 vertical-stretch: 1;
                 VerticalBox {
                     padding: 14px; spacing: 10px;
-                    Text { text: "Per-extension image overrides"; font-weight: 600; font-size: 14px; color: root.ink; }
-                    Text { text: "Send a specific image extension (for example .psd or .jxl) to a dedicated editor without changing the whole category."; font-size: 12px; color: root.muted; wrap: word-wrap; }
+                    Text { text: "Per-extension app overrides"; font-weight: 600; font-size: 14px; color: root.ink; }
+                    Text { text: "Send one extension straight to an app without changing its category."; font-size: 12px; color: root.muted; wrap: word-wrap; }
                     HorizontalBox {
                         padding: 0px; spacing: 8px;
                         LineEdit { text <=> root.override-ext; width: 100px; placeholder-text: ".psd"; }
@@ -360,7 +467,7 @@ export component SettingsWindow inherits Window {
                         Rectangle { horizontal-stretch: 1; }
                         Button { text: "Clear all"; clicked => { root.clear-overrides(); } }
                     }
-                    if root.overrides.length == 0 : Text { text: "No per-extension overrides configured."; font-size: 12px; color: root.muted; }
+                    if root.overrides.length == 0 : Text { text: "No overrides yet."; font-size: 12px; color: root.muted; }
                     ScrollView {
                         vertical-stretch: 1;
                         VerticalBox {
@@ -393,8 +500,8 @@ export component SettingsWindow inherits Window {
             }
         }
 
-        // TAB 3: TEST & TOOLS
-        if !root.picker-open && root.active-tab == 3 : VerticalBox {
+        // TAB 3: TOOLS
+        if !root.picker-open && !root.edit-open && root.active-tab == 3 : VerticalBox {
             vertical-stretch: 1; padding: 2px; spacing: 12px;
             SectionCard {
                 dark-mode: root.dark-mode;
@@ -417,15 +524,28 @@ export component SettingsWindow inherits Window {
                         border-radius: 8px; border-width: 1px;
                         border-color: root.dark-mode ? #334155 : #e2e8f0;
                         background: root.dark-mode ? #0f172a : #f7f8fc;
-                        Image { source: root.preview-image; width: 104px; height: 104px; image-fit: contain; }
+                        Image { source: root.preview-image; x: 4px; y: 4px; width: 104px; height: 104px; image-fit: contain; }
                     }
                     VerticalBox {
                         padding: 0px; spacing: 6px; horizontal-stretch: 1;
-                        Text { text: "Live COM Preview & InfoTip Test"; font-weight: 600; font-size: 14px; color: root.ink; }
+                        Text { text: "Live preview & InfoTip test"; font-weight: 600; font-size: 14px; color: root.ink; }
                         Text { text: root.preview-status; font-size: 12px; color: root.muted; wrap: word-wrap; }
                         if root.preview-infotip != "" : Text { text: "Hover InfoTip: " + root.preview-infotip; font-size: 12px; color: root.ink; }
                     }
                     Button { text: "Test file..."; clicked => { root.test-preview(); } }
+                }
+            }
+            SectionCard {
+                dark-mode: root.dark-mode;
+                HorizontalBox {
+                    padding: 14px; spacing: 10px;
+                    VerticalBox {
+                        padding: 0px; spacing: 2px; horizontal-stretch: 1;
+                        Text { text: "Backup & transfer"; font-weight: 600; font-size: 13.5px; color: root.ink; }
+                        Text { text: "Save categories, colors, apps and custom icons to one file, or load them on another PC."; font-size: 12px; color: root.muted; wrap: word-wrap; }
+                    }
+                    Button { text: "Export settings..."; clicked => { root.export-settings(); } }
+                    Button { text: "Import settings..."; clicked => { root.import-settings(); } }
                 }
             }
             SectionCard {

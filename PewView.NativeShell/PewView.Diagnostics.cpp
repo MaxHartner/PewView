@@ -534,7 +534,8 @@ bool RenderHtmlOnStaThread(WebView2Renderer& wv2, const std::wstring& filePath, 
 }
 
 bool RenderDispatch(const std::wstring& filePath, int size, WebView2Renderer& wv2, CRITICAL_SECTION& wv2Lock, RawFrame& out) {
-    auto kind = DetectFileKind(filePath);
+    auto settings = LoadPewSettings();
+    auto kind = KindFromPreview(ResolveFilePreview(settings, filePath), filePath);
     if (kind == PewFileKind::Html) {
         EnterCriticalSection(&wv2Lock);
         bool ok = RenderHtmlOnStaThread(wv2, filePath, size, out);
